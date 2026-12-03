@@ -3,7 +3,21 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶ CURRENT STATE (2026-12-03 ~21:50 IST): read this first
+## ▶▶ NEWEST (2026-12-04 ~00:10 IST)
+- **Verified and pushed:** commit `2031338` on GitHub. Engine `dart analyze` clean, **87/87**. App `flutter analyze` clean, **95/95**. Includes all the engine, app-logic and UI fix work so far.
+- **Running (read-only):**
+  - a gap reviewer checking every audit item (engine F1-14, app-logic F1-18/T1-4, UI U1-34, device) against the code;
+  - a device verifier building and installing the APK and checking every screen in portrait and landscape at 360×640 and 740×336 plus Hard-mode speed. It backs up and restores the emulator's saves.
+- **Next:**
+  1. per-owner fixers on the confirmed gaps;
+  2. re-verify (tests plus device);
+  3. refix until clean;
+  4. update CHECKLIST.md;
+  5. push;
+  6. report.
+- Known open items from the device audit: East's card crowding the TRUMP title in portrait; a low-contrast spade in the forced-play prompt; the landscape trick counter wrapping.
+
+## ▶ CURRENT STATE (2026-12-03 ~21:50 IST)
 **Round in progress:** "check everything, fan out agents, find, plan and fix everything incl. minor things".
 
 **Latest review checkpoint:** Another session left substantial local engine, app logic and UI changes. The current Git baseline is `162e5b8` (audit reports and plan). Treat the working tree as authoritative. Three agents are reviewing the existing changes by owner before making fixes. The earlier 81/47 test counts are the pre-audit baseline. The emulator is connected, but the existing APK must be rebuilt from the verified source before accepting it. `app/test/failures/` currently contains generated golden diffs; exclude those from any commit.
