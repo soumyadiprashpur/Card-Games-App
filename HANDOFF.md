@@ -1,88 +1,249 @@
-# HANDOFF: where the work stands (2026-12-03, ~14:45 IST)
+# HANDOFF: resume here (updated 2026-12-03)
 
-Read this first if you are a new agent or session picking up the work.
+> **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
+> the first unchecked step.** Everything you need is here or in the files it links.
 
-## 1. Project in one paragraph
-This is an Android app for the Bengali card game **29**, built with Flutter.
-- `packages/engine_29/` is a pure-Dart rules engine plus bots.
-- `app/` is the Flutter app: offline play against bots, with a royal maroon & gold theme.
+## ▶ CURRENT STATE (2026-12-03 ~21:50 IST): read this first
+**Round in progress:** "check everything, fan out agents, find, plan and fix everything incl. minor things".
 
-Key documents:
-- **PLAN.md** is the master plan.
-- **CHECKLIST.md** tracks progress.
-- **docs/RULES.md** holds ruleset v2.0. It is the source of truth for the rules; don't change rules without the user.
-- **docs/PLAN-v3-ui-bots.md** is the **current work plan**. Its section F is the acceptance checklist.
-
-## 2. What the user asked for (current round)
-1. Rework the trump reveal. "The app should be easy to use and clearly all things should be visible." The user gave 5 reference screenshots of other 29 apps. Copy them for clarity only: a TRUMP card on the table, big cards, Last trick, Skip, bid bubbles, points.
-2. "If I set the trump, it should be clearly visible what I set, and **whether it is revealed to everyone or only known to me**." This is a hard requirement.
-3. Bots:
-   - Only **Easy** and **Hard** (Medium is renamed Hard).
-   - **Hard:** all bots play as close to optimal as possible.
-   - **Easy:** the partner is strong (HardBot) and the two opponents are weaker (today's MediumBot).
-4. Process: fan out agents → find issues → plan → fix → check → refix.
-
-## 3. Status
-| Step | State |
+| Step | Status |
 |---|---|
-| Audit (3 agents: code vs references, trump flow, live emulator) | ✅ done. Findings merged into docs/PLAN-v3-ui-bots.md (sections D1, D2, D3) |
-| A. Engine records reveal (`revealedBy`, `revealTrick`, `revealForced` on MatchState/SeatView/JSON; `HandResult.trumpSuit/trumpRevealed/revealedBy`) | ✅ done, tests added |
-| B. HardBot (PIMC Monte-Carlo) in `packages/engine_29/lib/src/hard_bot.dart` | ⏳ was running (agent "hard-bot"): tuning. Latest: over 2,400 hands vs MediumBot, **+946 points net (+0.39/hand)**, avg 40 ms, max 449 ms per decision; a lighter setting gives +850 with max 96 ms. Not yet finalized. |
-| C+D. App: Difficulty easy/hard, per-seat bots, Isolate, reveal pause, TRUMP slot, new table UI | ⏳ was running (agent "table-ui"): UI built, was running `flutter test`, cleaning temp tests, then `flutter build apk --debug` |
-| D3 extra emulator-audit items (two seats glowing, result dialog over next hand, ♠/♣ contrast, "You vs —", match-point warning, "1 cards", doubling default) | ❌ not started. Section D3 was added to the plan after the UI agent began, so expect gaps here. |
-| Verify round (tests + emulator screenshots + compare against plan §F and the references) | ❌ not started |
+| Baseline | ✅ engine 81/81, app 47/47, analysis clean (18:45) |
+| Audit | ✅ engine+bots 14 findings, app logic 22, UI 34. Reports in `docs/audit/`. ⏳ The live emulator audit is still running; its findings go into `docs/audit/device.md` and to the UI fixer. |
+| Plan | ✅ `docs/PLAN-v3-fixes.md`: owners (ENGINE / APP-LOGIC / UI), one writer per file, and the API **contracts** between the APP-LOGIC and UI fixers (`GameSession.error`, `GameController.retry()`, busy guards, `GameSession.resumable`, `matchSeedProvider`, scaled `revealPauseProvider`) |
+| Fix: ENGINE (`packages/engine_29/**`) | ⏳ Code edits done; final Hard-vs-Medium benchmark running after re-tuning doubling (F1) and reveal calls (F2) |
+| Fix: APP-LOGIC (`app/lib/src/game|persistence`, `main.dart`, `app.dart`, controller/store tests, `test_helpers.dart`) | ⏳ Running |
+| Fix: UI (`app/lib/src/ui/**`, `widget_test.dart`, `trump_ui_test.dart`, new UI tests; new file `ui/felt_layout.dart`) | ⏳ Running |
+| Verify (both suites twice, APK build + install, `app/build/deviceqa/final-checks.ps1`, screenshots of portrait + landscape incl. 360×640 and 740×336, Hard-mode speed on device) | ❌ After the fixers |
+| Refix until clean → CHECKLIST.md + HANDOFF → report → **push to GitHub** | ❌ |
+
+**GitHub policy (user, 2026-12-03):** "keep pushing the latest (fixed) files to GitHub".
+- Push only verified states: analysis clean and the tests passing for the parts touched.
+- Docs and plans can be pushed any time.
+- Repo: https://github.com/soumyadiprashpur/Card-Games-App (`main`). Commit messages end with the Co-Authored-By line.
+
+**If this session dies, resume like this:**
+1. Run `git status`, then run both test suites.
+2. For each owner in `docs/PLAN-v3-fixes.md`, check its items in the code (the audit files give file:line evidence) and finish what's missing.
+3. Then verify per the plan's last section, and refix until clean.
+4. Then update CHECKLIST.md and this file, and commit and push.
+
+## Earlier checkpoint (2026-12-03 ~18:55 IST, start of this round)
+- The user asked: "some changes are made outside this session, so check everything, fan out agents and fix each and everything (find, plan and fix even the minor things too)".
+- **Baseline before this round:** engine `dart analyze` clean, **81/81 tests pass**; app `flutter analyze` clean, **47/47 tests pass**. Prior device checks (`app/build/deviceqa/final-checks.ps1`): 7 PASS, 2 FAIL (forced-seventh-trick-8 "Only you know" missing; Skip not visible).
+- **Update ~19:30:**
+  - **Done:** audits for engine (14 findings), app logic (22) and UI (34), saved in `docs/audit/`.
+  - **Plan:** `docs/PLAN-v3-fixes.md`, with owners and API contracts between the app-logic and UI fixers.
+  - **Running in parallel:** ENGINE fixer, APP-LOGIC fixer, UI fixer, and the live emulator auditor (its findings go to the UI fixer and into `docs/audit/device.md`).
+  - **If the session dies:** check each owner's items against the code, then verify per the plan's last section.
+- (earlier) 4 read-only auditors (engine+bots, app logic, UI code+renders, live emulator with `audit2-*.png` screenshots).
+- **Next:**
+  1. merge their findings into `docs/PLAN-v3-fixes.md`, grouped by owner: ENGINE = `packages/engine_29/**`; APP-LOGIC = `app/lib/src/game|persistence`, `main.dart`, `app.dart` and their tests; UI = `app/lib/src/ui/**` and the UI tests;
+  2. run parallel fixers (one per owner);
+  3. verify (both test suites, `final-checks.ps1`, screenshots in portrait and landscape);
+  4. refix until clean;
+  5. update CHECKLIST.md and this file;
+  6. report to the user.
+- If this session dies: if `docs/PLAN-v3-fixes.md` exists, continue from the fix step; otherwise re-run the audit.
+
+## Earlier checkpoint (previous session)
+
+- GitHub `main` was verified at `2c587d4d8a85c615bbfbf994df4426236cca0ad5`. The handoff in that commit is the earlier snapshot. This working copy has the newer UI and bot work. Check `git status --short` before editing to preserve changes already in progress.
+- The current session split work across three agents. `hard_bot` owns `packages/engine_29/`, `table_ui` owns `app/lib/` and `app/test/`, and `device` owns emulator/build verification. Agent names are session-local. A fresh session should use the file and test evidence below, then resume §5.
+- The engine now masks the hidden 7th-card choice in non-bidder views, including the card count and face-down flag, and HardBot samples the hidden choice. `HandResult.revealTrick` is optional in format-2 saves. The result UI is being verified.
+- Engine verification passed: `dart analyze`, all 81 tests (25 s), and a HardBot transcript run. On 60 seat-swapped matches over held-out seeds 53000–53029, default Hard beat Medium 55 times and the Easy proxy (Hard partner + Medium standing in for the human) won 53 times against two Medium bots. Desktop Dart JIT averaged 10.8 ms per non-forced Hard decision, with a 177.8 ms maximum. See §4 for commands and settings.
+- `Pixel_API_36` is reachable as `emulator-5554`, and all five reference images are present. If a sandbox redirects `%LOCALAPPDATA%`, use `C:\Users\soumy\AppData\Local\Android\Sdk` for ADB. Verify the final APK after both code streams finish. No commit or push was performed by this session.
+- Latest user requirement: check the visual balance of the UI in detail. Inspect card and button sizes, font hierarchy, contrast and spacing in both orientations. Pay particular attention to the scores, turn indicator, trump and privacy labels, bid controls, and Last trick / Skip on the smallest layouts. Compare clarity with the references while retaining the maroon and gold design.
+- Baseline emulator build (14:50 APK) confirmed the six-option picker and private trump in both orientations, and a real human reveal with the banner, revealer/trick, and suit-specific play instruction. The baseline had a low-contrast black suit symbol in the play prompt and small picker captions in landscape. These are inputs to the final visual pass. Screenshots and fixture saves are in the ignored `app/build/deviceqa/` folder. Final verification must use the rebuilt APK.
+- App verification passed for the first v3 release candidate: `flutter analyze --no-pub`, all 47 Flutter tests, and a debug APK build. Full-match widgets passed at 360×740, 412×915, 740×360 and 915×412. The UI holds the turn and trick count through collection, animates trick 8 before showing the result, hides the next deal behind results, prevents overlapping input during Skip, and uses drawn suit art and readable suit names.
+- Live screenshots then exposed three details that did not throw widget layout errors: Skip clipped at 740×360, East's card count crowded the TRUMP title at 360×740, and the landscape trump confirmation button was clipped at its bottom. The app agent is fixing those details. Rebuild, reinstall and verify these exact screens before closing §5. Prior screenshots under `app/build/deviceqa/final-*.png` may show the first candidate.
+
+---
+
+## 1. The project
+This is an Android app for the Bengali trick-taking card game **29**, written in Flutter (Dart).
+It currently has offline play against 3 bots. Online and ads come later.
+
+| Path | What |
+|---|---|
+| `packages/engine_29/` | Pure-Dart rules engine (no Flutter): state, moves, legality, scoring, bots, tests |
+| `app/` | Flutter app (Riverpod 3, go_router), royal maroon & gold theme |
+| `PLAN.md` | Master product plan (milestones 0–8) |
+| `CHECKLIST.md` | Progress checklist. Tick items only once verified. |
+| `docs/RULES.md` | **Ruleset v2.0, the source of truth for rules.** Never change rules without the user. |
+| `docs/PLAN-v3-ui-bots.md` | **The current work plan.** Sections A–D3, plus §F, the acceptance checklist |
+| `docs/PLAN-v2-changes.md` | Previous round (done) |
+| `HANDOFF.md` | This file. Keep it updated as you work. |
+
+GitHub: https://github.com/soumyadiprashpur/Card-Games-App, branch `main`.
+- Only one commit so far, a **work-in-progress snapshot** pushed at about 14:50 while agents were still editing.
+- Commit and push only when the user asks. They will probably ask once this round is verified.
+
+## 2. What the user asked for in this round
+1. The **trump reveal** must be reworked; "the app should be easy to use and clearly all things
+   should be visible". The user sent 5 reference screenshots of other 29 apps. Copy their
+   *clarity* only, not their colours or art. What to take from them:
+   - a TRUMP card on the table
+   - big cards
+   - Last-trick and Skip buttons
+   - bid bubbles at each seat
+   - visible points
+2. **Hard requirement:** "if I set the trump then it should properly be visible what I have set,
+   and also if the trump is revealed to everyone or it is only known to me."
+3. **Bots:**
+   - Only **Easy** and **Hard** (Medium is renamed Hard).
+   - **Hard:** all 3 bots play as close to optimal as possible.
+   - **Easy:** the partner is strong (HardBot) and the opponents are weaker (MediumBot).
+4. **Process:** fan out agents → find issues → plan → fix → check → refix until clean.
+
+Reference screenshots (temp folder, may vanish; if so ask the user to re-attach):
+`C:\Users\soumy\AppData\Local\Temp\claude\aa7bb9498a63b38e\14a4341a-8506-4588-af77-aa73f787b337\images\1.jpg` … `5.jpg`
+
+## 3. Status of this round
+| Step | Status |
+|---|---|
+| Audit (3 agents) | ✅ Findings merged into `docs/PLAN-v3-ui-bots.md` D1/D2/D3 |
+| **A** Engine records reveal | ✅ Done. `MatchState`/`SeatView`: `revealedBy`, `revealTrick`, `revealForced`. `HandResult`: `trumpSuit`, `trumpRevealed`, `revealedBy`. New JSON keys are optional; save format stays 2. Tests in `packages/engine_29/test/reveal_test.dart`. |
+| **B** HardBot | ✅ Engine tests and paired benchmarks passed (see §4). Android response is checked separately. |
+| **C** Difficulty and controller | ✅ Done (see §4) |
+| **D1/D2** New table UI and TRUMP slot | ✅ `flutter analyze` clean and **47/47 app tests pass** on current code. Final APK built. |
+| **D3** Emulator-audit extras | ✅ Implemented and tested at widget level. Final live sizing and timing checks are in progress. |
+| Verify on emulator + compare to references + §F checklist | ❌ Not started |
 | Refix + re-verify | ❌ |
-| Update CHECKLIST.md, install on emulator | ❌ |
+| CHECKLIST.md update, install on emulator, report to user | ❌ |
 
-The workflow that was running: run id `wf_12a9883b-834`. Its script and journal are under
-`C:\Users\soumy\.claude\projects\c--Users-soumy-Desktop-CardGame\14a4341a-8506-4588-af77-aa73f787b337\`
-(`workflows/scripts/implement-29-v3-wf_12a9883b-834.js`, `subagents/workflows/wf_12a9883b-834/journal.jsonl`).
-If the agents were cut off, **the files on disk are the truth**: they may be half-finished, so start by running the tests.
+## 4. Details you need
 
-## 4. Next steps (in order)
-1. **Check the code builds and tests pass:**
-   ```
-   # PowerShell: $env:Path += ';C:\src\flutter\bin'   |  Bash: export PATH="$PATH:/c/src/flutter/bin"
-   cd packages/engine_29; dart analyze; dart test          # engine (was 66+ tests)
-   cd app; flutter analyze; flutter test                   # app (was 26+ tests)
-   ```
-   Fix anything red. Delete leftover temp tests such as `app/test/zz_*`.
-2. **Finish HardBot:**
-   - Pick a setting with clearly positive net vs MediumBot, decisions averaging ≤150 ms and at most ~400 ms.
-   - Make sure HardBot is in the info-leak test (`packages/engine_29/test/engine_test.dart`) and that a "Hard beats Medium" test exists and finishes in reasonable time.
-   - `tool/transcript.dart` should use HardBot.
-3. **Finish the app:**
-   - Check every item in plan **D1** (TRUMP slot states table, especially the bidder's "🔒 Only you know" / "👁 Revealed to everyone"), **D2**, **C**, then implement **D3**.
-   - Easy mode: partner = `HardBot`, opponents = `MediumBot`. Hard mode: all `HardBot`. Old saves with `"medium"` load as hard.
-4. **Verify on the emulator:**
-   - Build and install:
-     ```
-     cd app; flutter build apk --debug
-     & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r build\app\outputs\flutter-apk\app-debug.apk
-     ```
-   - The emulator AVD is `Pixel_API_36` (device `emulator-5554`). Start it with `& "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe" -avd Pixel_API_36` if it isn't running.
-   - Screenshots: `adb exec-out screencap -p > shot.png`. Taps: `adb shell input tap X Y`. Use `adb shell uiautomator dump` to find button bounds.
-   - Landscape: `adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1`. **Restore afterwards** with `accelerometer_rotation 1`.
-   - Check every box in plan **§F**, portrait and landscape. Compare with the references in
-     `C:\Users\soumy\AppData\Local\Temp\claude\aa7bb9498a63b38e\14a4341a-8506-4588-af77-aa73f787b337\images\1.jpg … 5.jpg`. That's a temp folder; if it's gone, ask the user to re-attach the images.
-   - Earlier audit screenshots are in `...\scratchpad\audit\`.
-5. **Fix what verification finds**, then re-verify.
-6. **Update CHECKLIST.md:** add a "Plan v3: UI + trump reveal + Hard bot" section and tick verified items. Then tell the user, with screenshots or details.
+### HardBot (`packages/engine_29/lib/src/hard_bot.dart`)
+- **Method:** PIMC Monte-Carlo. It samples deals consistent with its `SeatView` (hand counts, inferred voids, the hidden
+  trump and the 7th card), plays each legal move out with a rollout policy (exact search near the end), and maximises
+  the hand result. Bidding, the trump choice (all 6 options) and doubling are decided by simulation.
+- **Constructor:** `const HardBot({playWorlds, exactCards, rolloutExactCards, bidWorlds, trumpWorlds,
+  doubleWorlds, bidThreshold, overPartnerMargin, doubleThreshold, redoubleThreshold, sacrificeFloor,
+  sacrificeMargin})`. All parameters have defaults; `const HardBot()` must keep working because the app uses it.
+- **Tests:** `test/hard_bot_test.dart` checks that its simulator matches the engine over at least 10k checks, that it is deterministic and
+  legal, and that it uses all trump options and calls reveals. HardBot is also in the info-leak test in
+  `test/engine_test.dart`. The tests use a lighter `fastHard` config for speed.
+- **Measuring tool:** `dart run tool/hard_eval.dart matches <fromSeed> <toSeed> [easy] [pw=.. ex=.. ...]`
+  or `... hands <from> <to>`.
+  - `matches` plays each seed twice with the teams swapped.
+  - `easy` tests the Easy-mode team: HardBot plus a MediumBot standing in for the human.
+  - Slow decisions over 400 ms are printed as `SLOW`.
+- **Verified defaults:** 100 play worlds, 150 bid worlds, 200 trump worlds, 150 double worlds and 12-card exact searches. Run `dart run tool/hard_eval.dart matches 53000 53029` for Hard versus Medium or append `easy` for the proxy pairing. Each seed is played with both team assignments.
+- **Results:** Hard won 55/60 against Medium and averaged 10.8 ms (177.8 ms max) over 16,652 non-forced decisions. The Easy proxy won 53/60 and its Hard partner averaged 12.6 ms (169.1 ms max) over 10,154 non-forced decisions. Timings are desktop Dart JIT.
+- HardBot replays the adjusted target after marriage in its simulated contracts. The transcript tool uses HardBot, and `hard_bot_test.dart` has a faster held-out strength regression (36/40 wins in this run).
 
-## 5. Gotchas
+### App, section C (done)
+- `app/lib/src/persistence/saved_match.dart` has `Difficulty { easy, hard }`.
+  - `Difficulty.fromName('medium')` returns `hard`, for old saves.
+  - `botFor(seat, humanSeat)`: Easy gives the partner `HardBot()` and the opponents `MediumBot()`; Hard gives all three `HardBot()`.
+- `app/lib/src/game/providers.dart` has two new providers:
+  - `botThinkerProvider`: runs HardBot through `Isolate.run`, other bots inline;
+  - `revealPauseProvider`: 1200 ms.
+- Skip plays the human's cards with HardBot.
+- ⚠ **The Isolate risk.** HardBot and `MatchState` must be sendable to an isolate (no closures or native resources),
+  or **Hard mode crashes on Android**. App tests don't catch this because they override the thinker with
+  `fastThinker` in `app/test/test_helpers.dart`, which also swaps in MediumBot. **Test Hard mode on the emulator.**
+
+### App, section D (done in code)
+UI files in `app/lib/src/ui/`:
+- `table_screen.dart`: layouts and the felt
+- `trump_slot.dart`: the TRUMP card, its states, flip animation, reveal banner and confirm dialog
+- `table_header.dart`, `seat_plate.dart`, `hand_view.dart`, `bid_controls.dart`, `table_actions.dart`
+- `last_trick.dart`, `result_panels.dart`
+- `table_text.dart`, `table_ctx.dart`
+- also `trump_picker.dart`, `playing_card.dart`, `trick_area.dart`, `six_score.dart`
+
+Tests:
+- `test/trump_ui_test.dart` (13 tests): every TRUMP-slot state, plus the reveal flow, banner, Joker, forced 7th card and the
+  Last-trick dialog, at 4 screen sizes
+- `test/difficulty_test.dart` (4 tests)
+- `widget_test.dart`: whole matches at 360×740, 412×915, 740×360 and 915×412. These use random seeds, so rare overflows can show up
+  on only some runs.
+
+## 5. Resume steps (do them in order and tick them here as you go)
+Shell setup:
+- PowerShell: `$env:Path += ';C:\src\flutter\bin'`
+- Bash: `export PATH="$PATH:/c/src/flutter/bin"`
+
+- [x] **1. Make sure everything is green**
+  ```
+  cd packages/engine_29 && dart analyze && dart test     # whole suite should finish in a few minutes
+  cd app && flutter analyze && flutter test              # 43+ tests
+  ```
+  Fix anything red. Delete stray temp tests such as `app/test/zz_*`.
+- [x] **2. Finish HardBot**
+  - If the final measurement result isn't recorded, run a fresh one, for example
+    `dart run tool/hard_eval.dart matches 50000 50029` (both seatings) and `... matches 50000 50029 easy`.
+  - Pick defaults with clearly positive results vs Medium, **average ≤150 ms and worst case ~400 ms or less** (a phone is
+    slower than desktop JIT, so prefer the lighter side if in doubt).
+  - Record the numbers in §3/§4.
+  - Make sure `tool/transcript.dart` uses HardBot and that the "Hard beats Medium" test exists and runs reasonably fast.
+- [x] **3. Close the open D3 items** (app):
+  - (a) Show "YOUR TURN" and advance the trick counter only after the trick-collect animation ends.
+  - (b) While the hand result is waiting (`awaitingHandAck`), show the *finished* hand behind the overlay,
+    not the next deal. One option: render from `state.lastHandResult` / the last trick, or hide the felt.
+  - (c) Show a plain "+3" / "−5" next to the sixes in the header.
+- [ ] **4. Verify on the emulator**, portrait and landscape:
+  - Build and install:
+    ```
+    cd app; flutter build apk --debug
+    $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+    & $adb install -r build\app\outputs\flutter-apk\app-debug.apk
+    ```
+  - The AVD is `Pixel_API_36` (device `emulator-5554`). If it's not running, start it with
+    `& "$env:LOCALAPPDATA\Android\Sdk\emulator\emulator.exe" -avd Pixel_API_36`.
+  - Screenshots: `& $adb exec-out screencap -p > shot.png`, then view them with the Read tool. Taps:
+    `& $adb shell input tap X Y`. Use `& $adb shell uiautomator dump /sdcard/u.xml; & $adb shell cat /sdcard/u.xml` to find button bounds.
+  - Landscape: `settings put system accelerometer_rotation 0` then `settings put system user_rotation 1`
+    (via `adb shell`). **Afterwards restore** `accelerometer_rotation 1`.
+  - Package: `com.example.twentynine`.
+  - Check:
+    - every box in `docs/PLAN-v3-ui-bots.md` §F;
+    - **Hard mode works with no crash** (the Isolate risk) and bots respond within about a second;
+    - Easy mode works;
+    - a match that's in progress survives a restart.
+- [ ] **5. Fix what verification finds and re-verify** until clean. A good approach is parallel agents with
+  separate files and a single writer per file.
+- [ ] **6. Wrap up:**
+  - Update `CHECKLIST.md`: add a section "Plan v3: clear table, trump reveal, Easy/Hard bots" and tick the verified
+    items. Update the app and engine test counts. Change "Medium" to "Hard" where relevant.
+  - Leave the final build installed on the emulator.
+  - Update this file.
+  - Report to the user in plain language, with what changed and the Hard-vs-Medium numbers.
+  - Offer to push to GitHub.
+
+## 6. Gotchas
 - Material comes from `package:material_ui/material_ui.dart`. Use `hide Card`, because it clashes with the engine's `Card`.
-- In widget tests, override `trickPauseProvider`, `botDelayProvider` and `revealPauseProvider` to zero, and run the Hard bot synchronously (no Isolate).
-- Bots must decide **only** from `SeatView` + legal moves + the given `Rng` (deterministic, resume-safe). The info-leak test enforces this.
-- Saves are written atomically and before a move is shown. Save format 2: new JSON keys must be read as optional.
-- Suit symbols need `\uFE0E`, or Android draws emoji.
-- `dart format` changes files on disk, so re-read a file before editing it.
-- The user prefers step-by-step work: implement, verify, tick CHECKLIST.md, continue. Plans go in files for the user to review.
-- No git repo yet. Don't commit unless asked.
-- Final app ID is still the placeholder `com.example.twentynine`. Also pending on the user: rules sign-off by real players (RULES.md §12).
+- Widget tests: override `trickPauseProvider`, `botDelayProvider` and `revealPauseProvider` to zero, and use
+  `fastThinker` (see `app/test/test_helpers.dart`).
+- Bots decide **only** from `SeatView` + legal moves + the given `Rng`. They must be deterministic and resume-safe; the info-leak test
+  enforces this.
+- Saves are atomic and written before a move is shown. Save format 2: new JSON keys must be read as optional.
+- Suit symbols need `\uFE0E` (otherwise Android draws emoji). Dark ♠/♣ on maroon is unreadable: use ivory chips.
+- `dart format` rewrites files, so re-read a file before editing it.
+- sdkmanager package names use `/`, not `;`.
+- Visual Studio is intentionally not installed (only needed for Windows desktop builds).
+- `app/build` is about 2.2 GB of regenerable build output. `flutter clean` frees it; it's git-ignored.
+- **User preferences:**
+  - Work step by step: implement, verify, tick CHECKLIST, continue.
+  - Plans go in files for review.
+  - Keep explanations plain.
+  - Use they/them for the user.
+- **Still pending from the user:**
+  - the final app ID (placeholder `com.example.twentynine`);
+  - rules sign-off by real players (RULES.md §12 ⚠ items).
 
-## 6. After this round (waiting on the user)
-Options already offered:
+## 7. After this round
+Options offered to the user:
 - a release APK for testers plus a full airplane-mode match;
-- Play closed testing (Milestone 2b);
+- Play closed testing (Milestone 2b: keystore, signing, upload);
 - polish: sounds, tutorial, Bengali/Hindi;
 - online private rooms (Milestone 5).
+
+## 8. Session notes (this session only)
+- The orchestrating session ran workflows `wf_90cb9535-377` (audit, done) and `wf_12a9883b-834` (implementation:
+  the engine and table-ui agents are done; the hard-bot agent was still running at 14:55).
+- Workflow resume works only within the same session, so a new session should simply continue from §5 using the files on disk.
+- Agent transcripts are under `C:\Users\soumy\.claude\projects\c--Users-soumy-Desktop-CardGame\14a4341a-8506-4588-af77-aa73f787b337\subagents\workflows\`
+  (useful only for archaeology).
