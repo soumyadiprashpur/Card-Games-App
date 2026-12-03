@@ -34,6 +34,13 @@ void main() {
       }
     });
 
+    test('out-of-range action seats return a rejection', () {
+      final s = freshMatch();
+      for (final seat in [-1, 4, 7]) {
+        reject(s, seat, const PassMove(), RejectCode.notYourTurn);
+      }
+    });
+
     test('dealing: 4 cards each, first deal from the dealer\'s right', () {
       final s = freshMatch(seed: 9, dealer: W);
       expect(s.dealer, W);
@@ -98,9 +105,40 @@ void main() {
 
   group('information leak', () {
     // Moves every card [seat] cannot see to random other hidden places,
-    // keeping hand sizes. The seat's view and its bots' choices must not change.
+    // keeping hand sizes, and swaps a hidden trump choice for another one
+    // (including 7th card <-> a suit or Joker in the middle of a hand).
+    // The seat's view and its bots' choices must not change.
     MatchState scrambleHidden(MatchState s, int seat, Rng rng) {
       final d = s.toDraft();
+      if (seat != d.bidder && !d.trumpRevealed && d.trumpChoice != null) {
+        final bidder = d.bidder!;
+        final old = d.trumpChoice!;
+        final options = [
+          for (final o in TrumpChoice.values)
+            if (o != TrumpChoice.seventhCard ||
+                d.phase != Phase.play ||
+                old == TrumpChoice.seventhCard ||
+                d.hands[bidder].isNotEmpty)
+              o,
+        ];
+        final choice = options[rng.nextInt(options.length)];
+        d.trumpChoice = choice;
+        d.trumpSuit = choice.suit;
+        if (d.phase == Phase.play && choice != old) {
+          if (old == TrumpChoice.seventhCard) {
+            d.hands[bidder] = [...d.hands[bidder], d.faceDown!];
+            d.faceDown = null;
+          }
+          if (choice == TrumpChoice.seventhCard) {
+            final hand = List.of(d.hands[bidder]);
+            d.faceDown = hand.removeAt(rng.nextInt(hand.length));
+            d.hands[bidder] = hand;
+          }
+        }
+        if (d.phase == Phase.play && choice == TrumpChoice.seventhCard) {
+          d.trumpSuit = d.faceDown!.suit;
+        }
+      }
       final others = [for (var o = 0; o < 4; o++) if (o != seat) o];
       final pool = <Card>[for (final o in others) ...d.hands[o]];
       final hideFaceDown = d.faceDown != null && seat != d.bidder;
@@ -123,25 +161,19 @@ void main() {
         d.faceDown = pool[k++];
         d.trumpSuit = d.faceDown!.suit;
       }
-      // A secret suit/Joker choice is also hidden from non-bidders.
-      if (seat != d.bidder &&
-          !d.trumpRevealed &&
-          d.trumpChoice != null &&
-          d.trumpChoice != TrumpChoice.seventhCard) {
-        const secret = [
-          TrumpChoice.spades, TrumpChoice.hearts, TrumpChoice.diamonds,
-          TrumpChoice.clubs, TrumpChoice.joker,
-        ];
-        d.trumpChoice = secret[rng.nextInt(secret.length)];
-        d.trumpSuit = d.trumpChoice!.suit;
-      }
       final rest = pool.sublist(k);
       d.deck = [...d.deck.sublist(0, dealt), ...rest];
       return d.build();
     }
 
     test('views and bot decisions ignore hidden cards', () {
-      const botsUnderTest = <Bot>[RandomBot(), EasyBot(), MediumBot()];
+      const botsUnderTest = <Bot>[
+        RandomBot(),
+        EasyBot(),
+        MediumBot(),
+        // Few samples to keep the test fast; the logic is the same.
+        HardBot(playWorlds: 6, bidWorlds: 6, trumpWorlds: 6, doubleWorlds: 6),
+      ];
       const players = [MediumBot(), MediumBot(), MediumBot(), MediumBot()];
       final rng = Rng(2024);
       var checked = 0;
@@ -187,6 +219,31 @@ void main() {
       expect(bidderView.trumpSuit, s.trumpSuit);
       expect(bidderView.trumpChoice, TrumpChoice.hearts);
     });
+
+    test('seventh card and regular suit look identical to non-bidders', () {
+      var contract = freshMatch(seed: 5);
+      contract = pass(contract, E);
+      contract = bid(contract, N, 17);
+      contract = pass(contract, W);
+      contract = pass(contract, S);
+
+      MatchState startPlay(TrumpChoice choice) {
+        var s = act(contract, N, ChooseTrumpMove(choice));
+        s = act(s, W, const NoDoubleMove());
+        return act(s, E, const NoDoubleMove());
+      }
+
+      final suit = startPlay(TrumpChoice.hearts);
+      final seventh = startPlay(TrumpChoice.seventhCard);
+      expect(seventh.faceDown, isNotNull);
+      for (final seat in [S, E, W]) {
+        expect(Engine.viewFor(seventh, seat).toJson(),
+            Engine.viewFor(suit, seat).toJson());
+        expect(Engine.legalActions(seventh, seat), Engine.legalActions(suit, seat));
+      }
+      const bot = HardBot(playWorlds: 6);
+      expect(botAction(seventh, bot).move, botAction(suit, bot).move);
+    });
   });
 
   group('resume', () {
@@ -207,6 +264,38 @@ void main() {
           s = (Engine.apply(s, botAction(s, bots[s.turn!])) as Accepted).state;
         }
         expect(js(s.toJson()), js(straight.toJson()), reason: 'seed $seed');
+      }
+    });
+
+    test('save/restore with HardBot gives an identical match', () {
+      // A light HardBot keeps this quick; it samples from the same views.
+      const hard = HardBot(
+          playWorlds: 8, bidWorlds: 10, trumpWorlds: 10, doubleWorlds: 10);
+      const bots = [hard, MediumBot(), hard, MediumBot()];
+      const seed = 7;
+      final straight = playOut(freshMatch(seed: seed), bots);
+      expect(straight.phase, Phase.matchEnd);
+      var s = freshMatch(seed: seed);
+      final rng = Rng(seed * 31);
+      while (s.phase != Phase.matchEnd) {
+        if (rng.nextInt(3) == 0) {
+          s = MatchState.fromJson(
+              (jsonDecode(js(s.toJson())) as Map).cast<String, Object?>());
+        }
+        s = (Engine.apply(s, botAction(s, bots[s.turn!])) as Accepted).state;
+      }
+      expect(js(s.toJson()), js(straight.toJson()));
+    });
+  });
+
+  group('newMatch', () {
+    test('firstDealer must be a seat (0-3)', () {
+      for (final bad in [-1, 4, 7]) {
+        expect(() => Engine.newMatch(matchSeed: 1, firstDealer: bad),
+            throwsRangeError);
+      }
+      for (var ok = 0; ok < 4; ok++) {
+        expect(Engine.newMatch(matchSeed: 1, firstDealer: ok).dealer, ok);
       }
     });
   });

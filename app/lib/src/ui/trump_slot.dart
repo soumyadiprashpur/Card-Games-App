@@ -4,6 +4,7 @@ import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
+import 'felt_layout.dart';
 import 'playing_card.dart';
 import 'table_ctx.dart';
 import 'table_text.dart';
@@ -45,6 +46,34 @@ Future<void> confirmReveal(
   }
 }
 
+/// A small ivory chip with a suit mark, readable on maroon for all suits.
+class SuitChip extends StatelessWidget {
+  const SuitChip({super.key, required this.suit, this.size = 15});
+  final Suit suit;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.all(size * 0.14),
+    decoration: BoxDecoration(
+      color: Royal.ivory,
+      borderRadius: BorderRadius.circular(size * 0.3),
+    ),
+    child: SuitMark(suit: suit, size: size),
+  );
+}
+
+/// What the viewer knows about trump, as caption lines for the TRUMP slot.
+/// [revealed] is the state being shown (it lags the real state during the
+/// flip, so the caption turns with the card).
+class _TrumpFacts {
+  _TrumpFacts(this.ctx, {required this.revealed});
+  final TableCtx ctx;
+  final bool revealed;
+
+  SeatView get v => ctx.view;
+}
+
 /// The labelled TRUMP card on the felt (plan v3 §D1). It shows what the
 /// viewer may know about trump, and whether that is private or public.
 class TrumpSlot extends ConsumerStatefulWidget {
@@ -53,13 +82,17 @@ class TrumpSlot extends ConsumerStatefulWidget {
     required this.ctx,
     required this.cardWidth,
     this.horizontal = false,
+    this.maxWidth = 150,
   });
 
   final TableCtx ctx;
   final double cardWidth;
 
-  /// Captions beside the card instead of under it (landscape).
+  /// Captions beside the card instead of under it.
   final bool horizontal;
+
+  /// The widest the slot (card plus captions) may be.
+  final double maxWidth;
 
   @override
   ConsumerState<TrumpSlot> createState() => _TrumpSlotState();
@@ -127,109 +160,80 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
 
   // ------------------------------------------------------------ card faces
 
-  Widget _tile({
-    required Color bg,
-    required Widget child,
-    Color border = const Color(0xFFCDBF9F),
-  }) {
-    final w = widget.cardWidth;
-    return Container(
-      width: w,
-      height: w * 1.4,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(w * 0.1),
-        border: Border.all(color: border, width: 1.5),
+  double get _w => widget.cardWidth;
+
+  Widget _tile({required Color bg, required Widget child, Color? border}) =>
+      Container(
+        width: _w,
+        height: _w * 1.4,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(_w * 0.1),
+          border: Border.all(color: border ?? Royal.cardBorder, width: 1.5),
+        ),
+        alignment: Alignment.center,
+        padding: EdgeInsets.all(_w * 0.06),
+        child: child,
+      );
+
+  Widget _word(String text) => FittedBox(
+    // Never shrinks at the sizes used (≥ 44 wide); the caption names it too.
+    fit: BoxFit.scaleDown,
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontFamily: Royal.titleFamily,
+        color: Royal.gold,
+        fontWeight: FontWeight.w900,
+        fontSize: math.max(11, _w * 0.25),
+        height: 1.05,
       ),
-      padding: EdgeInsets.all(w * 0.06),
-      child: FittedBox(fit: BoxFit.scaleDown, child: child),
-    );
-  }
+    ),
+  );
 
   /// The face of the bidder's choice as the viewer knows it.
   Widget _choiceFace({required bool revealed}) {
     final v = widget.ctx.view;
-    final w = widget.cardWidth;
     final choice = v.trumpChoice!;
     if (choice == TrumpChoice.joker) {
       return _tile(
         bg: Royal.plum,
         border: Royal.trim,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              revealed ? 'NO\nTRUMP' : 'JOKER',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontFamily: Royal.titleFamily,
-                color: Royal.gold,
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-                height: 1.05,
-              ),
-            ),
-            if (!revealed)
-              const Text(
-                'no trump',
-                style: TextStyle(color: Royal.textMuted, fontSize: 12),
-              ),
-          ],
-        ),
+        child: _word(revealed ? 'NO\nTRUMP' : 'JOKER'),
       );
     }
-    final card = revealed ? v.revealedTrumpCard : v.myFaceDownCard;
-    if (choice == TrumpChoice.seventhCard && card != null) {
-      return PlayingCard(card: card, width: w, trump: true);
-    }
     final suit = v.trumpSuit;
+    if (!revealed && choice == TrumpChoice.seventhCard) {
+      final card = v.myFaceDownCard;
+      if (card != null) return PlayingCard(card: card, width: _w, trump: true);
+    }
     if (suit == null) {
       // 7th card chosen; the card arrives with the second deal.
       return _tile(
         bg: Royal.brown,
         border: Royal.trim,
-        child: const Text(
-          '7th\nCARD',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontFamily: Royal.titleFamily,
-            color: Royal.gold,
-            fontWeight: FontWeight.w900,
-            fontSize: 18,
-            height: 1.05,
-          ),
-        ),
+        child: _word('7th\nCARD'),
       );
     }
     return _tile(
       bg: Royal.ivory,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            suitSym(suit),
-            style: TextStyle(color: suitColor(suit), fontSize: 40, height: 1.0),
-          ),
-          Text(
-            suitName(suit),
-            style: TextStyle(
-              color: suitColor(suit),
-              fontWeight: FontWeight.w800,
-              fontSize: 14,
-            ),
-          ),
-        ],
-      ),
+      child: SuitMark(suit: suit, size: _w * 0.62),
     );
   }
 
+  /// Private to the bidder: a dashed gold border and a lock (full colour,
+  /// so the choice stays easy to read).
   Widget _locked(Widget face) => Stack(
     clipBehavior: Clip.none,
     children: [
-      Opacity(opacity: 0.6, child: face),
+      CustomPaint(
+        foregroundPainter: _DashedBorder(radius: _w * 0.1),
+        child: face,
+      ),
       Positioned(
-        right: -6,
-        top: -6,
+        right: -7,
+        top: -7,
         child: Container(
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
@@ -243,18 +247,39 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
     ],
   );
 
-  Widget _glow(Widget face) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(widget.cardWidth * 0.1),
-      boxShadow: const [
-        BoxShadow(color: Color(0x99E9C46A), blurRadius: 12, spreadRadius: 2),
-      ],
-    ),
-    child: face,
+  Widget _glow(Widget face) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(_w * 0.1),
+          boxShadow: const [
+            BoxShadow(color: Royal.goldGlow, blurRadius: 12, spreadRadius: 2),
+          ],
+        ),
+        child: face,
+      ),
+      Positioned(
+        right: -7,
+        top: -7,
+        child: Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: Royal.gold,
+            shape: BoxShape.circle,
+            border: Border.all(color: Royal.velvetDark, width: 1.5),
+          ),
+          child: const Icon(
+            Icons.visibility,
+            size: 14,
+            color: Royal.velvetDark,
+          ),
+        ),
+      ),
+    ],
   );
 
-  Widget _back() =>
-      CardBack(width: widget.cardWidth, label: 'Trump card, face down');
+  Widget _back() => CardBack(width: _w, label: 'Trump card, face down');
 
   /// What the slot showed before the reveal (the flip starts from it).
   Widget _beforeFace() {
@@ -264,84 +289,139 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
         : _back();
   }
 
-  Widget _currentFace() {
+  Widget _face(bool revealed) {
     final v = widget.ctx.view;
     if (v.trumpChoice == null) return _back();
-    if (v.trumpRevealed) return _glow(_choiceFace(revealed: true));
+    if (revealed) return _glow(_choiceFace(revealed: true));
     return _locked(_choiceFace(revealed: false));
   }
 
   // -------------------------------------------------------------- captions
 
-  List<Widget> _captions() {
-    final ctx = widget.ctx;
-    final v = ctx.view;
+  List<Widget> _captions(_TrumpFacts f) {
+    final ctx = f.ctx;
+    final v = f.v;
+    final forced = ctx.forcedSeventh;
     final bidder = ctx.name(v.bidder!);
+    final textAlign = widget.horizontal ? TextAlign.start : TextAlign.end;
     const strong = TextStyle(
       color: Colors.white,
       fontWeight: FontWeight.w800,
-      fontSize: 13,
+      fontSize: 14,
+      height: 1.2,
     );
-    const soft = TextStyle(color: Royal.textSoft, fontSize: 12);
-    Widget iconLine(IconData icon, String text) => Row(
+    const soft = TextStyle(color: Royal.textSoft, fontSize: 12, height: 1.2);
+    Widget line(Widget lead, String text, TextStyle style) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        lead,
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(text, style: style, textAlign: textAlign),
+        ),
+      ],
+    );
+    Widget iconLine(IconData icon, String text, {Key? key}) => Row(
+      key: key,
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 15, color: Royal.gold),
         const SizedBox(width: 3),
-        Flexible(child: Text(text, style: strong)),
+        Flexible(
+          child: Text(
+            text,
+            textAlign: textAlign,
+            style: const TextStyle(
+              color: Royal.gold,
+              fontWeight: FontWeight.w800,
+              fontSize: 13,
+              height: 1.2,
+            ),
+          ),
+        ),
       ],
     );
 
-    final lines = <Widget>[];
-    if (v.trumpChoice == null) {
-      lines.add(
-        Text(
-          v.phase == Phase.trumpSelect
-              ? (ctx.iAmBidder ? 'Choose above' : '$bidder choosing…')
-              : '$bidder chose',
-          style: soft,
-          textAlign: TextAlign.center,
-        ),
-      );
-    } else if (!v.trumpRevealed) {
-      lines.add(iconLine(Icons.lock, 'Only you know'));
-    } else if (v.trumpChoice == TrumpChoice.joker) {
-      lines.add(iconLine(Icons.visibility, 'Revealed · Joker'));
-      lines.add(Text(revealedByText(v, ctx.human), style: soft));
-    } else {
-      lines.add(iconLine(Icons.visibility, 'Revealed to everyone'));
-      lines.add(
-        Text(
-          revealedByText(v, ctx.human),
-          style: soft,
-          textAlign: TextAlign.center,
-        ),
+    /// "♥ Hearts", "No trump (Joker)", "7th card" — what trump is.
+    Widget? what() {
+      final c = v.trumpChoice;
+      if (c == null) return null;
+      if (c == TrumpChoice.joker) {
+        return Text(
+          f.revealed ? 'No trump (Joker)' : 'Joker · no trump',
+          style: strong,
+          textAlign: textAlign,
+          key: const ValueKey('trump-what'),
+        );
+      }
+      final s = v.trumpSuit;
+      if (s == null) {
+        return Text(
+          '7th card',
+          style: strong,
+          key: const ValueKey('trump-what'),
+        );
+      }
+      return KeyedSubtree(
+        key: const ValueKey('trump-what'),
+        child: line(SuitChip(suit: s, size: 14), suitName(s), strong),
       );
     }
-    final forced = ctx.forcedSeventh;
+
+    final lines = <Widget>[];
+    void add(Widget? w) {
+      if (w != null) lines.add(w);
+    }
+
+    if (v.trumpChoice == null || (!ctx.iAmBidder && !f.revealed)) {
+      add(
+        v.phase == Phase.trumpSelect
+            ? Text('$bidder is choosing…', style: soft, textAlign: textAlign)
+            : iconLine(Icons.lock, 'Only $bidder knows'),
+      );
+    } else if (!f.revealed) {
+      add(what());
+      final fd = v.myFaceDownCard;
+      if (v.trumpChoice == TrumpChoice.seventhCard &&
+          fd != null &&
+          forced == null) {
+        add(Text('7th card ${cardText(fd)}', style: soft));
+      }
+      add(
+        iconLine(Icons.lock, 'Only you know', key: const ValueKey('private')),
+      );
+    } else {
+      add(what());
+      add(
+        iconLine(
+          Icons.visibility,
+          'Revealed to everyone',
+          key: const ValueKey('public'),
+        ),
+      );
+      final card = v.revealedTrumpCard;
+      final seventh = v.trumpChoice == TrumpChoice.seventhCard && card != null
+          ? (v.myHand.contains(card)
+                ? '7th card ${cardText(card)}, in your hand'
+                : '7th card ${cardText(card)}')
+          : null;
+      if (seventh != null) {
+        add(Text(seventh, style: soft, textAlign: textAlign));
+      }
+      final by = revealedByText(v, ctx.human);
+      if (by.isNotEmpty) add(Text(by, style: soft, textAlign: textAlign));
+    }
+    const action = TextStyle(
+      color: Royal.gold,
+      fontWeight: FontWeight.w900,
+      fontSize: 13,
+      decoration: TextDecoration.underline,
+      decorationColor: Royal.gold,
+    );
     if (!ctx.busy && forced != null) {
-      lines.add(
-        Text(
-          'Tap: play your 7th card (${cardText(forced.card)})',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Royal.gold,
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
-          ),
-        ),
-      );
+      add(Text('Play 7th card', textAlign: textAlign, style: action));
     } else if (!ctx.busy && ctx.canCallReveal) {
-      lines.add(
-        const Text(
-          'Tap to reveal',
-          style: TextStyle(
-            color: Royal.gold,
-            fontWeight: FontWeight.w800,
-            fontSize: 13,
-          ),
-        ),
-      );
+      add(const Text('Tap to reveal', style: action));
     }
     return lines;
   }
@@ -349,25 +429,26 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
   @override
   Widget build(BuildContext context) {
     final v = widget.ctx.view;
-    final w = widget.cardWidth;
-    final hiddenToMe = v.trumpChoice == null;
-    final label = Text(
-      hiddenToMe && v.phase != Phase.trumpSelect ? 'TRUMP · hidden' : 'TRUMP',
-      style: const TextStyle(
+    const label = Text(
+      'TRUMP',
+      style: TextStyle(
         color: Royal.gold,
         fontWeight: FontWeight.w900,
         fontSize: 13,
-        letterSpacing: 1,
+        letterSpacing: 1.5,
+        height: 1.2,
       ),
     );
 
-    final card = AnimatedBuilder(
+    return AnimatedBuilder(
       animation: Listenable.merge([_flip, _pulse]),
       builder: (context, _) {
-        Widget face;
         final t = _flip.value;
+        // The card and its caption turn together at the half-way point.
+        final shownRevealed = v.trumpRevealed && t >= 0.5;
+        Widget face;
         if (t >= 1 || !v.trumpRevealed) {
-          face = _currentFace();
+          face = _face(v.trumpRevealed);
         } else {
           final angle = t * math.pi;
           final firstHalf = angle < math.pi / 2;
@@ -378,73 +459,137 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
               ..multiply(
                 Matrix4.rotationY(firstHalf ? angle : angle - math.pi),
               ),
-            child: firstHalf ? _beforeFace() : _currentFace(),
+            child: firstHalf ? _beforeFace() : _face(true),
           );
         }
         final p = _pulse.value;
-        if (p == 0) return face;
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(w * 0.1),
-            boxShadow: [
-              BoxShadow(
-                color: Royal.gold.withValues(alpha: 0.5 + 0.4 * p),
-                blurRadius: 6 + 12 * p,
-                spreadRadius: 1 + 3 * p,
-              ),
-            ],
+        final card = KeyedSubtree(
+          key: const ValueKey('trump-card'),
+          child: p == 0
+              ? face
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(_w * 0.1),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Royal.gold.withValues(alpha: 0.5 + 0.4 * p),
+                        blurRadius: 6 + 12 * p,
+                        spreadRadius: 1 + 3 * p,
+                      ),
+                    ],
+                  ),
+                  child: face,
+                ),
+        );
+        final captions = _captions(
+          _TrumpFacts(widget.ctx, revealed: shownRevealed),
+        );
+        final Widget body;
+        if (widget.horizontal) {
+          body = ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: widget.maxWidth),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, right: 6),
+                  child: card,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [label, ...captions],
+                  ),
+                ),
+              ],
+            ),
+          );
+        } else {
+          // Label and card right-aligned above right-aligned captions; the
+          // felt layout relies on slotHeadHeight/slotHeadWidth.
+          body = ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: math.max(widget.maxWidth, slotHeadWidth(_w)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                SizedBox(
+                  width: slotHeadWidth(_w),
+                  height: slotHeadHeight(_w),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 16, child: label),
+                      const SizedBox(height: 4),
+                      card,
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ...captions,
+              ],
+            ),
+          );
+        }
+        return Semantics(
+          container: true,
+          button: _actionable,
+          label: _semantics(shownRevealed),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _actionable ? _onTap : null,
+            // Scales only if a screen is too short to fit it at all.
+            child: FittedBox(fit: BoxFit.scaleDown, child: body),
           ),
-          child: face,
         );
       },
     );
+  }
 
-    final captions = _captions();
-    final Widget body;
-    if (widget.horizontal) {
-      body = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          card,
-          const SizedBox(width: 8),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 112),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [label, ...captions],
-            ),
-          ),
-        ],
-      );
-    } else {
-      body = ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: math.max(w + 40, 124)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            label,
-            const SizedBox(height: 3),
-            card,
-            const SizedBox(height: 3),
-            ...captions,
-          ],
-        ),
-      );
-    }
-    return Semantics(
-      container: true,
-      button: _actionable,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _actionable ? _onTap : null,
-        child: body,
-      ),
-    );
+  String _semantics(bool revealed) {
+    if (!revealed && !widget.ctx.iAmBidder) return 'Trump, hidden';
+    final v = widget.ctx.view;
+    final known = knownTrumpText(v);
+    if (known == null) return 'Trump, hidden';
+    return 'Trump $known, ${revealed ? 'revealed to everyone' : 'only you know'}';
   }
 }
 
-/// The always-visible trump chip in the top bar.
+class _DashedBorder extends CustomPainter {
+  const _DashedBorder({required this.radius});
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Royal.gold
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          Offset.zero & size,
+          Radius.circular(radius),
+        ).deflate(1.25),
+      );
+    for (final metric in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        canvas.drawPath(metric.extractPath(d, d + 6), paint);
+        d += 10;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder old) => old.radius != radius;
+}
+
+/// The always-visible trump chip in the top bar. It never shrinks its text;
+/// give it a full-width row.
 class TrumpChip extends StatelessWidget {
   const TrumpChip({super.key, required this.view});
   final SeatView view;
@@ -460,67 +605,87 @@ class TrumpChip extends StatelessWidget {
       fontWeight: FontWeight.w800,
       fontSize: 13,
     );
+    const quiet = TextStyle(
+      color: Royal.velvetMid,
+      fontWeight: FontWeight.w800,
+      fontSize: 13,
+    );
     final parts = <Widget>[];
-    void add(Widget w) {
-      if (parts.isNotEmpty) parts.add(const SizedBox(width: 4));
-      parts.add(w);
-    }
+    Widget item(Widget icon, String label, TextStyle style) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        icon,
+        const SizedBox(width: 4),
+        Flexible(child: Text(label, style: style)),
+      ],
+    );
 
     final choice = v.trumpChoice;
     if (choice == null) {
-      add(const Icon(Icons.style, size: 15, color: Royal.velvetMid));
-      add(
-        Text(
+      parts.add(
+        item(
+          const Icon(Icons.style, size: 15, color: Royal.velvetMid),
           v.phase == Phase.trumpSelect ? 'Trump: choosing' : 'Trump: hidden',
-          style: dark,
+          dark,
         ),
       );
     } else {
       final suit = v.trumpSuit;
       if (choice == TrumpChoice.joker) {
-        add(Text(v.trumpRevealed ? 'No trump' : 'Joker', style: dark));
+        parts.add(Text(v.trumpRevealed ? 'No trump' : 'Joker', style: dark));
       } else if (suit == null) {
-        add(const Text('7th card', style: dark));
+        parts.add(const Text('7th card', style: dark));
       } else {
-        add(
-          Text(
-            suitSym(suit),
-            style: dark.copyWith(color: suitColor(suit), fontSize: 16),
-          ),
-        );
-        add(Text(suitName(suit), style: dark));
+        parts.add(item(SuitMark(suit: suit, size: 15), suitName(suit), dark));
       }
       if (v.trumpRevealed) {
-        add(const Icon(Icons.visibility, size: 15, color: Royal.velvetMid));
-        if (choice != TrumpChoice.joker) {
-          add(const Text('everyone', style: dark));
-        }
+        parts.add(
+          item(
+            const Icon(Icons.visibility, size: 15, color: Royal.velvetMid),
+            'everyone',
+            quiet,
+          ),
+        );
       } else {
-        add(const Icon(Icons.lock, size: 14, color: Royal.velvetMid));
-        add(const Text('only you', style: dark));
+        parts.add(
+          item(
+            const Icon(Icons.lock, size: 14, color: Royal.velvetMid),
+            'only you',
+            quiet,
+          ),
+        );
       }
     }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      key: const ValueKey('trump-chip'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: BoxDecoration(
         color: Royal.ivory,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Royal.trim, width: 1.5),
       ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Row(mainAxisSize: MainAxisSize.min, children: parts),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.center,
+        children: parts,
       ),
     );
   }
 }
 
-/// A centred gold banner for about 2.5 s after trump is revealed, naming
-/// who revealed it and what it is.
+/// A gold banner near the top of the felt for about 2.5 s after trump is
+/// revealed, naming who revealed it and what it is.
 class RevealBanner extends StatefulWidget {
-  const RevealBanner({super.key, required this.view, required this.human});
+  const RevealBanner({
+    super.key,
+    required this.view,
+    required this.human,
+    this.alignment = const Alignment(0, -0.55),
+  });
   final SeatView view;
   final int human;
+  final Alignment alignment;
 
   @override
   State<RevealBanner> createState() => _RevealBannerState();
@@ -564,7 +729,7 @@ class _RevealBannerState extends State<RevealBanner>
     if (text == null) return const SizedBox.shrink();
     return IgnorePointer(
       child: Align(
-        alignment: const Alignment(0, -0.15),
+        alignment: widget.alignment,
         child: AnimatedBuilder(
           animation: _ctrl,
           builder: (context, child) {
@@ -575,6 +740,7 @@ class _RevealBannerState extends State<RevealBanner>
             return Opacity(opacity: opacity.clamp(0.0, 1.0), child: child);
           },
           child: Container(
+            key: const ValueKey('reveal-banner'),
             margin: const EdgeInsets.symmetric(horizontal: 16),
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             constraints: const BoxConstraints(maxWidth: 380),

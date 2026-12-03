@@ -118,10 +118,13 @@ void main() {
       expect(r.trumpSuit, Suit.hearts);
       expect(r.trumpRevealed, isTrue);
       expect(r.revealedBy, W);
+      expect(r.revealTrick, 8);
+      expect(r.revealForced, isFalse);
       expect(s.trumpRevealed, isFalse);
       expectNoRevealInfo(s);
       final back = HandResult.fromJson(roundTrip(r.toJson()));
       expect(js(back.toJson()), js(r.toJson()));
+      expect(back.revealTrick, 8);
     });
   });
 
@@ -164,6 +167,11 @@ void main() {
       expect(r.trumpSuit, Suit.hearts);
       expect(r.trumpRevealed, isTrue);
       expect(r.revealedBy, N);
+      expect(r.revealTrick, 8);
+      expect(r.revealForced, isTrue);
+      final back = HandResult.fromJson(roundTrip(r.toJson()));
+      expect(back.revealForced, isTrue);
+      expect(js(back.toJson()), js(r.toJson()));
       expectNoRevealInfo(s);
     });
   });
@@ -217,6 +225,7 @@ void main() {
       expect(r.trumpSuit, Suit.spades);
       expect(r.trumpRevealed, isFalse);
       expect(r.revealedBy, isNull);
+      expect(r.revealTrick, isNull);
     });
 
     test('thrown-in hand has no trump info', () {
@@ -256,7 +265,9 @@ void main() {
       final hr = (j['lastHandResult'] as Map).cast<String, Object?>()
         ..remove('trumpSuit')
         ..remove('trumpRevealed')
-        ..remove('revealedBy');
+        ..remove('revealedBy')
+        ..remove('revealTrick')
+        ..remove('revealForced');
       j['lastHandResult'] = hr;
 
       final back = MatchState.fromJson(j);
@@ -268,6 +279,34 @@ void main() {
       expect(r.trumpSuit, Suit.hearts, reason: 'falls back to the choice');
       expect(r.trumpRevealed, isFalse);
       expect(r.revealedBy, isNull);
+      expect(r.revealTrick, isNull);
+      expect(r.revealForced, isFalse);
+    });
+  });
+
+  group('view masking', () {
+    test('reveal fields stay hidden in views until trump is revealed', () {
+      // A state that (wrongly) carries reveal fields before the reveal must
+      // not leak them through a SeatView.
+      final s = playPosition(
+        bidder: N,
+        bid: 18,
+        choice: TrumpChoice.hearts,
+        hands: {E: '7S', N: '8S', W: '7H', S: '9S'},
+        turn: E,
+        trickNumber: 8,
+      );
+      final d = s.toDraft()
+        ..revealedBy = W
+        ..revealTrick = 8
+        ..revealForced = true;
+      final odd = d.build();
+      for (var seat = 0; seat < 4; seat++) {
+        final v = Engine.viewFor(odd, seat);
+        expect(v.revealedBy, isNull);
+        expect(v.revealTrick, isNull);
+        expect(v.revealForced, isFalse);
+      }
     });
   });
 }

@@ -15,8 +15,7 @@ class ResultOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    // Mostly opaque, so the next deal behind it doesn't distract.
-    color: const Color(0xD9000000),
+    color: Royal.velvet,
     alignment: Alignment.center,
     padding: const EdgeInsets.all(8),
     child: ConstrainedBox(
@@ -45,6 +44,7 @@ class HandResultPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final busy = ref.watch(gameProvider.select((session) => session.busy));
     final r = m.state.lastHandResult!;
     final h = m.humanSeat;
     final my = Seats.team(h);
@@ -63,19 +63,18 @@ class HandResultPanel extends ConsumerWidget {
         '${seatName(r.bidder!, h)} bid ${r.bid}'
         '${r.multiplier! > 1 ? ' ×${r.multiplier}' : ''}',
       );
-      lines.add(trumpResultText(r, h));
       lines.add(
         'Points: your team ${r.cardPoints![my]} · '
         'opponents ${r.cardPoints![1 - my]}',
       );
       if (r.pairClaimedBy != null) {
         lines.add(
-          'Pair shown by ${seatName(r.pairClaimedBy!, h)} → target ${r.target}',
+          'Pair shown by ${seatRef(r.pairClaimedBy!, h)} → target ${r.target}',
         );
       }
       lines.add(
         '${teamName(bidTeam, h)} ${made ? 'made' : 'missed'} ${r.target}: '
-        '${r.scoreChange! > 0 ? '+' : ''}${r.scoreChange}',
+        '${r.scoreChange! > 0 ? '+${r.scoreChange}' : '−${-r.scoreChange!}'}',
       );
     }
     return Column(
@@ -88,6 +87,17 @@ class HandResultPanel extends ConsumerWidget {
         ),
         Text(title, style: Royal.title(22)),
         const SizedBox(height: 10),
+        if (!r.thrownIn)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              trumpResultText(r, h, m.log),
+              style: const TextStyle(
+                color: Royal.gold,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
         for (final l in lines)
           Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
         const SizedBox(height: 10),
@@ -113,7 +123,9 @@ class HandResultPanel extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         FilledButton(
-          onPressed: () => ref.read(gameProvider.notifier).acknowledgeHand(),
+          onPressed: busy
+              ? null
+              : () => ref.read(gameProvider.notifier).acknowledgeHand(),
           child: const Text('Continue'),
         ),
       ],
@@ -127,6 +139,7 @@ class MatchResultPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final busy = ref.watch(gameProvider.select((session) => session.busy));
     final my = Seats.team(m.humanSeat);
     final won = m.state.winnerTeam == my;
     return Column(
@@ -161,8 +174,9 @@ class MatchResultPanel extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
         FilledButton(
-          onPressed: () =>
-              ref.read(gameProvider.notifier).newMatch(m.difficulty),
+          onPressed: busy
+              ? null
+              : () => ref.read(gameProvider.notifier).newMatch(m.difficulty),
           child: const Text('Play again'),
         ),
         TextButton(onPressed: () => context.go('/'), child: const Text('Home')),

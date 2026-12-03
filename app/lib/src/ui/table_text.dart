@@ -12,6 +12,10 @@ String seatName(int seat, int humanSeat) {
   };
 }
 
+/// A seat named mid-sentence: "you" for the human ("Won by you").
+String seatRef(int seat, int humanSeat) =>
+    seat == humanSeat ? 'you' : seatName(seat, humanSeat);
+
 String teamName(int team, int humanSeat) =>
     team == Seats.team(humanSeat) ? 'Your team' : 'Opponents';
 
@@ -30,6 +34,17 @@ String suitLabel(Suit s) => '${suitSym(s)} ${suitName(s)}';
 
 /// "J♥".
 String cardText(Card c) => '${c.rank.code}${suitSym(c.suit)}';
+
+String rankName(Rank r) => switch (r) {
+  Rank.jack => 'Jack',
+  Rank.queen => 'Queen',
+  Rank.king => 'King',
+  Rank.ace => 'Ace',
+  _ => r.code,
+};
+
+/// "Jack of Hearts" (for screen readers).
+String cardSpoken(Card c) => '${rankName(c.rank)} of ${suitName(c.suit)}';
 
 /// "1 card" / "3 cards".
 String cardsText(int n) => n == 1 ? '1 card' : '$n cards';
@@ -91,15 +106,34 @@ String revealBannerText(SeatView v, int human) {
 /// "by West · trick 3" (or the forced 7th-card variant).
 String revealedByText(SeatView v, int human) {
   if (v.revealedBy == null) return '';
-  final who = seatName(v.revealedBy!, human);
+  final who = seatRef(v.revealedBy!, human);
   final trick = v.revealTrick == null ? '' : ' · trick ${v.revealTrick}';
-  if (v.revealForced) return '7th card played by $who$trick';
-  return 'by ${who == 'You' ? 'you' : who}$trick';
+  if (v.revealForced) return 'played by $who$trick';
+  return 'by $who$trick';
+}
+
+/// Whether trump came from the bidder's forced 7th-card play in the hand
+/// of [r]. For old saves without this flag, infer it from the match [log]:
+/// trump was revealed but nobody called for it after the last trump choice.
+bool resultRevealForced(HandResult r, [List<GameAction> log = const []]) {
+  if (!r.trumpRevealed || r.trumpChoice != TrumpChoice.seventhCard) {
+    return false;
+  }
+  if (r.revealForced) return true;
+  for (final a in log.reversed) {
+    if (a.move is CallRevealMove) return false;
+    if (a.move is ChooseTrumpMove) return true;
+  }
+  return false;
 }
 
 /// The trump line of the hand result panel.
-String trumpResultText(HandResult r, int human) {
-  final choice = r.trumpChoice!;
+String trumpResultText(
+  HandResult r,
+  int human, [
+  List<GameAction> log = const [],
+]) {
+  final choice = r.trumpChoice;
   final String what;
   if (choice == TrumpChoice.joker) {
     what = 'Joker · no trump';
@@ -108,9 +142,34 @@ String trumpResultText(HandResult r, int human) {
         'Trump ${suitLabel(r.trumpSuit!)}'
         '${choice == TrumpChoice.seventhCard ? ' (7th card)' : ''}';
   } else {
-    what = 'Trump: ${trumpLabel(choice)}';
+    what = choice == null ? 'Trump' : 'Trump: ${trumpLabel(choice)}';
   }
   if (!r.trumpRevealed) return '$what · never revealed';
-  if (r.revealedBy == null) return '$what · revealed';
-  return '$what · revealed by ${seatName(r.revealedBy!, human)}';
+  final by = r.revealedBy;
+  final who = by == null ? '' : ' by ${seatRef(by, human)}';
+  final when = r.revealTrick == null ? '' : ' in trick ${r.revealTrick}';
+  if (resultRevealForced(r, log)) {
+    return '$what · 7th card played$who$when';
+  }
+  return '$what · revealed$who$when';
+}
+
+/// "Match point · your team" when this hand can end the match for a team:
+/// the bidding team scores ±multiplier, so a team at [score] is on match
+/// point when score + m ≥ 6 or score − m ≤ −6 (m is the current stake; in
+/// the auction it is 1, and only a team that could still bid counts).
+String? matchPointText(SeatView v, int human) {
+  final m = v.multiplier;
+  bool hot(int team) {
+    if (v.bidder != null && Seats.team(v.bidder!) != team) return false;
+    final s = v.scores[team];
+    return s + m >= 6 || s - m <= -6;
+  }
+
+  final my = Seats.team(human);
+  final mine = hot(my), theirs = hot(1 - my);
+  if (mine && theirs) return 'Match point · both teams';
+  if (mine) return 'Match point · your team';
+  if (theirs) return 'Match point · opponents';
+  return null;
 }

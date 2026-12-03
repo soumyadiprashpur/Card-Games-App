@@ -30,7 +30,7 @@ Tracks progress against [PLAN.md](PLAN.md). Tick an item (`[x]`) when it's done 
 - [ ] Rules signed off as final
 
 ## Milestone 1: Rules engine (`packages/engine_29`)
-All 54 tests pass (`dart test`, about 10 s) and `dart analyze` reports no issues.
+All 87 tests passed twice (29–35 s) and `dart analyze` reports no issues.
 - [x] Package created (pure Dart, no Flutter)
 - [x] Models: `Card`, `Suit`, `Rank`, `Deck`. Seeded shuffle uses mulberry32 and matches the JavaScript reference values.
 - [x] `MatchState` holding all phases, `stateVersion`, the stored deck, `lastHandResult` and `mustPlayTrump`
@@ -50,7 +50,7 @@ All 54 tests pass (`dart test`, about 10 s) and `dart analyze` reports no issues
 - [ ] Re-run the golden tests after your players confirm the ⚠ defaults. Any rule they change needs an engine update.
 
 ## Milestone 2: Offline APK
-App tests: 19 passing (`flutter test`); `flutter analyze` reports no issues.
+App tests: 47 passing (`flutter test`); `flutter analyze` reports no issues.
 - [x] Flutter `app/` project created (placeholder ID `com.example.twentynine`, home-screen name "29 Card Game")
 - [x] Riverpod and go_router set up. **Change from the plan:** Isar is replaced by atomic JSON files (write to a temp file, then rename), because Isar is unmaintained and often breaks with new Android build tools. It gives the same guarantee that a move and its snapshot are saved together.
 - [x] Opens straight into guest play (no login, no network); a match in progress opens directly on the table
@@ -73,6 +73,18 @@ App tests: 19 passing (`flutter test`); `flutter analyze` reports no issues.
 - [x] Emulator check in both orientations: bidding duel, doubling, follow-suit highlighting, trick collection animation captured mid-flight, resume after reinstall
 - [x] In-app Rules screen updated for v2.0
 - [ ] Polish ideas (optional): richer velvet texture or ornate card backs; title font bundled (uses the phone's serif face for now, so it works offline)
+
+## Plan v3: Table clarity, trump reveal and Easy/Hard bots
+
+See [the v3 acceptance checks](docs/PLAN-v3-ui-bots.md#f-verification-checklist) and [the handoff](HANDOFF.md).
+
+- [ ] Verify all trump states: bidder-only, hidden from other seats, public reveal, Joker, and forced 7th card.
+- [ ] Verify collection timing, including trick 8, and the finished-hand result screen.
+- [ ] Verify bid bubbles, hand points, numeric scores beside the sixes, Last trick and Skip in both orientations.
+- [ ] Verify Easy/Hard seat assignments and compatibility with old Medium saves.
+- [x] Run seat-swapped Hard-versus-Medium matches on held-out seeds, check decision times and run the hidden-information tests. The audited defaults won 18/20 against Medium on seeds 53300–53309. Desktop Dart JIT averaged 12.6 ms per non-forced decision, with a 116.9 ms maximum.
+- [x] Run both analyzers and full suites on the updated code: 81 Dart tests and 47 Flutter tests pass. Full-match widgets were exercised at 360×740, 412×915, 740×360 and 915×412.
+- [ ] Install and test the final APK on the emulator.
 
 ## Milestone 2b: Signed Play build + closed testing
 - [ ] Google Play Developer account created

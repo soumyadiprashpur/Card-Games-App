@@ -190,12 +190,16 @@ void main() {
       expect(s.trumpSuit, seventh.suit);
       expect(s.hands[N].length, 7);
       expect(s.hands[N], isNot(contains(seventh)));
-      expect(Engine.viewFor(s, N).myFaceDownCard, seventh);
+      final nView = Engine.viewFor(s, N);
+      expect(nView.myFaceDownCard, seventh);
+      expect(nView.hasFaceDownCard, isTrue);
+      expect(nView.handCounts[N], 7);
       final eView = Engine.viewFor(s, E);
       expect(eView.myFaceDownCard, isNull);
       expect(eView.trumpSuit, isNull);
       expect(eView.trumpChoice, isNull);
-      expect(eView.hasFaceDownCard, isTrue);
+      expect(eView.hasFaceDownCard, isFalse);
+      expect(eView.handCounts[N], 8);
     });
 
     test('C5 trump never revealed: J of the secret suit has no power', () {

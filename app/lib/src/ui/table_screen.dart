@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 
 import '../game/game_controller.dart';
 import 'bid_controls.dart';
+import 'felt_layout.dart';
 import 'hand_view.dart';
 import 'last_trick.dart';
 import 'result_panels.dart';
@@ -19,42 +20,157 @@ import 'trick_area.dart';
 import 'trump_picker.dart';
 import 'trump_slot.dart';
 
-export 'table_text.dart' show seatName, teamName;
+/// How long the finished table stays up after the last trick is collected
+/// when trump was revealed in trick 8, so the reveal banner and the flip
+/// are seen before the hand result covers them (audit U7).
+const lastTrickRevealHold = Duration(milliseconds: 1500);
 
-class TableScreen extends ConsumerWidget {
+class TableScreen extends ConsumerStatefulWidget {
   const TableScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TableScreen> createState() => _TableScreenState();
+}
+
+class _TableScreenState extends ConsumerState<TableScreen> {
+  /// The finished-hand table shown during [lastTrickRevealHold].
+  MatchState? _held;
+  Timer? _holdTimer;
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onSession(GameSession? prev, GameSession next) {
+    final was = prev?.collectingState;
+    final m = next.match;
+    if (was == null || next.collectingState != null || m == null) return;
+    final r = m.state.lastHandResult;
+    if (!m.awaitingHandAck || r == null || r.handNumber != was.handNumber) {
+      return;
+    }
+    if (!r.trumpRevealed || r.revealTrick != 8) return;
+    _holdTimer?.cancel();
+    setState(() => _held = was);
+    _holdTimer = Timer(lastTrickRevealHold, () {
+      if (mounted) setState(() => _held = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(gameProvider, _onSession);
     final session = ref.watch(gameProvider);
     final m = session.match;
     if (m == null) {
       return Scaffold(
-        body: Center(
-          child: FilledButton(
-            onPressed: () => context.go('/'),
-            child: const Text('Home'),
+        body: SafeArea(
+          child: Column(
+            children: [
+              ErrorBanner(session: session),
+              Expanded(
+                child: Center(
+                  child: FilledButton(
+                    onPressed: () => context.go('/'),
+                    child: const Text('Home'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
-    final view = Engine.viewFor(m.state, m.humanSeat);
-    final ctx = TableCtx(m: m, view: view, busy: session.busy);
+    final held = _held != null && m.awaitingHandAck ? _held : null;
+    final shown = session.collectingState ?? held;
+    final view = Engine.viewFor(shown ?? m.state, m.humanSeat);
+    final ctx = TableCtx(
+      m: m,
+      view: view,
+      busy: session.busy,
+      collecting: shown != null,
+    );
+    final Widget body;
+    if (shown == null && m.awaitingHandAck) {
+      body = ResultOverlay(child: HandResultPanel(m: m));
+    } else if (shown == null && m.state.phase == Phase.matchEnd) {
+      body = ResultOverlay(child: MatchResultPanel(m: m));
+    } else {
+      body = LayoutBuilder(
+        builder: (context, box) {
+          final landscape = box.maxWidth > box.maxHeight * 1.15;
+          return Stack(
+            children: [
+              landscape
+                  ? _LandscapeTable(ctx: ctx, height: box.maxHeight)
+                  : _PortraitTable(ctx: ctx, height: box.maxHeight),
+              RevealBanner(
+                view: view,
+                human: m.humanSeat,
+                alignment: landscape
+                    ? const Alignment(-0.25, -0.62)
+                    : const Alignment(0, -0.55),
+              ),
+            ],
+          );
+        },
+      );
+    }
     return Scaffold(
       backgroundColor: Royal.velvet,
       body: SafeArea(
-        child: Stack(
+        child: Column(
           children: [
-            LayoutBuilder(
-              builder: (context, box) => box.maxWidth > box.maxHeight * 1.15
-                  ? _LandscapeTable(ctx: ctx, height: box.maxHeight)
-                  : _PortraitTable(ctx: ctx),
+            ErrorBanner(session: session),
+            Expanded(child: body),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Something went wrong" with a Retry button, while the controller reports
+/// an error (a failed save or bot move).
+class ErrorBanner extends ConsumerWidget {
+  const ErrorBanner({super.key, required this.session});
+  final GameSession session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final error = session.error;
+    if (error == null) return const SizedBox.shrink();
+    return Material(
+      color: Royal.cream,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Royal.velvetDark),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Something went wrong: $error',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Royal.velvetDark,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
             ),
-            RevealBanner(view: view, human: m.humanSeat),
-            if (m.awaitingHandAck)
-              ResultOverlay(child: HandResultPanel(m: m))
-            else if (m.state.phase == Phase.matchEnd)
-              ResultOverlay(child: MatchResultPanel(m: m)),
+            const SizedBox(width: 6),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Royal.velvetDark,
+                foregroundColor: Royal.gold,
+              ),
+              onPressed: () => ref.read(gameProvider.notifier).retry(),
+              child: const Text('Retry'),
+            ),
           ],
         ),
       ),
@@ -70,7 +186,7 @@ BoxDecoration _handBar(bool glow) => BoxDecoration(
   ),
   boxShadow: glow
       ? const [
-          BoxShadow(color: Color(0x66E9C46A), blurRadius: 14, spreadRadius: 1),
+          BoxShadow(color: Royal.goldGlow, blurRadius: 14, spreadRadius: 1),
         ]
       : null,
 );
@@ -78,12 +194,15 @@ BoxDecoration _handBar(bool glow) => BoxDecoration(
 // ------------------------------------------------------------------ layouts
 
 class _PortraitTable extends StatelessWidget {
-  const _PortraitTable({required this.ctx});
+  const _PortraitTable({required this.ctx, required this.height});
   final TableCtx ctx;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final v = ctx.view;
+    // Short screens get smaller hand cards so the felt keeps room (U12).
+    final maxCard = height < 700 ? 60.0 : (height < 780 ? 76.0 : 90.0);
     return Column(
       children: [
         TableHeader(ctx: ctx),
@@ -95,7 +214,7 @@ class _PortraitTable extends StatelessWidget {
         Container(
           width: double.infinity,
           decoration: _handBar(ctx.myTurn),
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -108,7 +227,7 @@ class _PortraitTable extends StatelessWidget {
                 const SizedBox(height: 6),
                 BidControls(key: ValueKey(v.stateVersion), ctx: ctx),
               ],
-              HandView(ctx: ctx),
+              HandView(ctx: ctx, maxCardWidth: maxCard),
             ],
           ),
         ),
@@ -138,30 +257,46 @@ class _LandscapeTable extends StatelessWidget {
                     ? _PickerPane(ctx: ctx, landscape: true)
                     : _Felt(ctx: ctx, landscape: true),
               ),
-              Container(
-                width: 184,
-                decoration: const BoxDecoration(
-                  color: Royal.velvetDark,
-                  border: Border(left: BorderSide(color: Royal.trim, width: 2)),
-                ),
-                padding: const EdgeInsets.all(8),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      StatusLine(ctx: ctx, compact: true),
-                      const SizedBox(height: 8),
-                      if (v.phase == Phase.play) PlayButtonColumn(ctx: ctx),
-                      if (v.phase == Phase.auction && ctx.myTurn)
-                        BidControls(
-                          key: ValueKey(v.stateVersion),
-                          ctx: ctx,
-                          compact: true,
-                        ),
-                    ],
+              if (!ctx.choosingTrump)
+                Container(
+                  width: 184,
+                  decoration: const BoxDecoration(
+                    color: Royal.velvetDark,
+                    border: Border(
+                      left: BorderSide(color: Royal.trim, width: 2),
+                    ),
                   ),
+                  padding: const EdgeInsets.all(8),
+                  child: v.phase == Phase.play
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: StatusLine(ctx: ctx, compact: true),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            PlayButtonColumn(ctx: ctx),
+                          ],
+                        )
+                      : SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              StatusLine(ctx: ctx, compact: true),
+                              if (v.phase == Phase.auction && ctx.myTurn) ...[
+                                const SizedBox(height: 8),
+                                BidControls(
+                                  key: ValueKey(v.stateVersion),
+                                  ctx: ctx,
+                                  compact: true,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                 ),
-              ),
             ],
           ),
         ),
@@ -201,8 +336,10 @@ class _PickerPane extends ConsumerWidget {
 
 // --------------------------------------------------------------------- felt
 
-/// The velvet table: seat plates around the trick (or the auction box), the
-/// TRUMP slot bottom-right and the won-trick piles in the top corners.
+/// The velvet table: the partner's plate at the top, the side plates with
+/// the won-trick piles (left) and the TRUMP slot (right) beneath them, and
+/// the trick (or the auction box) in the middle. [FeltLayout] places them
+/// from their measured sizes so nothing overlaps.
 class _Felt extends StatelessWidget {
   const _Felt({required this.ctx, required this.landscape});
   final TableCtx ctx;
@@ -211,29 +348,14 @@ class _Felt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final h = ctx.human;
-    final partner = Seats.partner(h);
-    final left = (h + 3) % 4;
-    final right = Seats.next(h);
     final v = ctx.view;
-
-    Alignment slotOf(int seat) {
-      if (seat == partner) return Alignment.topCenter;
-      if (seat == left) return Alignment.centerLeft;
-      if (seat == right) return Alignment.centerRight;
-      return Alignment.bottomCenter;
-    }
-
-    Alignment exitOf(int seat) {
-      if (seat == partner) return const Alignment(0, -2.6);
-      if (seat == left) return const Alignment(-3.2, 0);
-      if (seat == right) return const Alignment(3.2, 0);
-      return const Alignment(0, 2.6);
-    }
+    final play = v.phase == Phase.play;
+    final hasSlot = v.bidder != null && v.phase != Phase.auction;
 
     return DecoratedBox(
       decoration: const BoxDecoration(
         gradient: RadialGradient(
-          colors: [Color(0xFF6E1626), Royal.velvet],
+          colors: [Royal.feltLight, Royal.velvet],
           radius: 0.9,
         ),
       ),
@@ -241,27 +363,12 @@ class _Felt extends StatelessWidget {
         padding: const EdgeInsets.all(6),
         child: LayoutBuilder(
           builder: (context, box) {
-            final width = box.maxWidth, height = box.maxHeight;
-            final plateW = landscape ? 124.0 : 84.0;
-            final plateH = landscape ? 58.0 : 100.0;
-            final cw = math
-                .min(
-                  (width - 2 * plateW - 12) / 3.1,
-                  (height - plateH - 8) / 2.94,
-                )
-                .clamp(30.0, 90.0);
-            final slotW = landscape
-                ? math.min(cw, 42.0)
-                : math
-                      .min(cw * 0.85, (height * 0.38 - 60) / 1.4)
-                      .clamp(32.0, 52.0);
-            // Outside play the top corners are free (no trick piles), so portrait
-            // side plates move up and leave the middle to the auction box or
-            // the double prompt.
-            final sideY = landscape
-                ? -0.25
-                : (v.phase == Phase.play ? -0.3 : -0.85);
-
+            // A short portrait felt can't stack a plate above a tall TRUMP
+            // slot: put the captions beside the card instead.
+            final slotHorizontal = landscape || !play || box.maxHeight < 236;
+            final slotW = slotHorizontal
+                ? 44.0
+                : (box.maxWidth < 380 ? 48.0 : 56.0);
             Widget center;
             switch (v.phase) {
               case Phase.auction:
@@ -270,19 +377,18 @@ class _Felt extends StatelessWidget {
                   child: _AuctionBox(ctx: ctx),
                 );
               case Phase.play:
-                center = SizedBox(
-                  width: cw * 3.1,
-                  height: cw * 1.4 * 2.1,
-                  child: TrickArea(
+                // The layout gives the trick a square box of
+                // trickSpan × card width.
+                center = LayoutBuilder(
+                  builder: (context, b) => TrickArea(
                     currentTrick: v.currentTrick,
-                    lastTrick: v.completedTricks.isEmpty
-                        ? null
-                        : v.completedTricks.last,
-                    completedCount: v.completedTricks.length,
-                    handNumber: v.handNumber,
-                    slotOf: slotOf,
-                    exitOf: exitOf,
-                    cardWidth: cw,
+                    collectingTrick:
+                        ctx.collecting && v.completedTricks.isNotEmpty
+                        ? v.completedTricks.last
+                        : null,
+                    slotOf: (seat) => seatSlot(seat, h),
+                    exitOf: (seat) => seatExit(seat, h),
+                    cardWidth: b.maxWidth / trickSpan,
                     trumpSuit: v.trumpSuit,
                     nameOf: ctx.name,
                   ),
@@ -303,43 +409,35 @@ class _Felt extends StatelessWidget {
                 );
             }
             final myCall = v.phase == Phase.auction ? lastCallText(v, h) : null;
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                if (v.phase == Phase.play)
-                  Positioned(
-                    top: plateH,
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: Center(child: center),
-                  ),
-                if (v.phase == Phase.play) ...[
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: WonPile(ctx: ctx, team: Seats.team(h)),
-                  ),
-                  Align(
-                    alignment: Alignment.topRight,
-                    child: WonPile(ctx: ctx, team: 1 - Seats.team(h)),
-                  ),
-                ],
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: SeatPlate(seat: partner, ctx: ctx, compact: landscape),
-                ),
-                Align(
-                  alignment: Alignment(-1, sideY),
-                  child: SeatPlate(seat: left, ctx: ctx, compact: landscape),
-                ),
-                Align(
-                  alignment: Alignment(1, sideY),
-                  child: SeatPlate(seat: right, ctx: ctx, compact: landscape),
-                ),
-                if (myCall != null)
-                  Align(
-                    alignment: Alignment.bottomLeft,
-                    child: Column(
+            return FeltLayout(
+              play: play,
+              slotCardWidth: slotW,
+              slotHorizontal: slotHorizontal,
+              partner: SeatPlate(
+                seat: Seats.partner(h),
+                ctx: ctx,
+                compact: true,
+              ),
+              left: SeatPlate(seat: (h + 3) % 4, ctx: ctx, compact: landscape),
+              right: SeatPlate(
+                seat: Seats.next(h),
+                ctx: ctx,
+                compact: landscape,
+              ),
+              piles: play
+                  ? Flex(
+                      direction: landscape ? Axis.horizontal : Axis.vertical,
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        WonPile(ctx: ctx, team: Seats.team(h)),
+                        WonPile(ctx: ctx, team: 1 - Seats.team(h)),
+                      ],
+                    )
+                  : null,
+              you: myCall == null
+                  ? null
+                  : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Text(
@@ -353,26 +451,16 @@ class _Felt extends StatelessWidget {
                         BidBubble(text: myCall),
                       ],
                     ),
-                  ),
-                if (v.bidder != null && v.phase != Phase.auction)
-                  Align(
-                    key: const ValueKey('trump-slot'),
-                    alignment: Alignment.bottomRight,
-                    child: TrumpSlot(
+              slot: hasSlot
+                  ? TrumpSlot(
+                      key: const ValueKey('trump-slot'),
                       ctx: ctx,
                       cardWidth: slotW,
-                      horizontal: landscape,
-                    ),
-                  ),
-                if (v.phase != Phase.play)
-                  Positioned(
-                    top: plateH,
-                    bottom: landscape ? 0 : slotW * 1.4 + 56,
-                    left: 0,
-                    right: 0,
-                    child: Center(child: center),
-                  ),
-              ],
+                      horizontal: slotHorizontal,
+                      maxWidth: landscape || !play ? 170 : 150,
+                    )
+                  : null,
+              center: center,
             );
           },
         ),

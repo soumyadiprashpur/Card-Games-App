@@ -15,6 +15,9 @@ abstract final class Royal {
   static const cardBlack = Color(0xFF1B1B1B);
   static const plum = Color(0xFF2A1430); // Joker tile
   static const brown = Color(0xFF3A2410); // 7th-card tile
+  static const cardBorder = Color(0xFFCDBF9F); // card-face edge
+  static const goldGlow = Color(0x99E9C46A); // glow around highlights
+  static const feltLight = Color(0xFF6E1626); // centre of the felt
 
   /// Titles use the device's serif face (works offline; no font download).
   static const titleFamily = 'serif';
@@ -56,7 +59,7 @@ abstract final class Royal {
         style: FilledButton.styleFrom(
           backgroundColor: gold,
           foregroundColor: velvetDark,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(48, 48),
           textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -66,7 +69,7 @@ abstract final class Royal {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: Colors.white,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(48, 48),
           side: const BorderSide(color: trim, width: 2),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -74,7 +77,11 @@ abstract final class Royal {
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: gold),
+        style: TextButton.styleFrom(
+          foregroundColor: gold,
+          minimumSize: const Size(64, 48),
+          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+        ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: velvetDark,

@@ -48,7 +48,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
         backgroundColor: Royal.cream,
         foregroundColor: Royal.velvetDark,
         disabledBackgroundColor: const Color(0x33F6E7C8),
-        minimumSize: Size(h - 4, h - 4),
+        minimumSize: Size(widget.compact ? 44 : 48, widget.compact ? 44 : 48),
       ),
       icon: Icon(icon),
       onPressed: to == null ? null : () => setState(() => _value = to),
@@ -59,15 +59,15 @@ class _BidControlsState extends ConsumerState<BidControls> {
       children: [
         step(Icons.remove, 'Lower', value > lo ? value - 1 : null),
         Container(
-          width: 64,
+          width: widget.compact ? 46 : 60,
           alignment: Alignment.center,
           child: Text(
             '$value',
             semanticsLabel: 'Bid value $value',
-            style: const TextStyle(
+            style: TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w900,
-              fontSize: 28,
+              fontSize: widget.compact ? 22 : 24,
             ),
           ),
         ),
@@ -87,7 +87,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FittedBox(fit: BoxFit.scaleDown, child: stepper),
+          Center(child: stepper),
           const SizedBox(height: 6),
           bid,
           const SizedBox(height: 6),

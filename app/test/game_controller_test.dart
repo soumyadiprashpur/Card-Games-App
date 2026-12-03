@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,24 +15,17 @@ ProviderContainer makeContainer(
   SavedMatch? initial,
 }) => ProviderContainer(overrides: testOverrides(store, initial: initial));
 
-/// Lets the bot loop run until it stops (human turn, hand result, or end),
-/// then a few extra turns to prove nothing else happens.
+/// Waits until the controller is idle: the bot loop has stopped (human turn,
+/// hand result, end or error) and nothing is being saved.
 Future<void> settle(ProviderContainer c) async {
-  bool stopped() {
-    final m = c.read(gameProvider).match;
-    if (m == null) return true;
-    final s = m.state;
-    return s.phase == Phase.matchEnd ||
-        m.awaitingHandAck ||
-        s.turn == m.humanSeat;
-  }
-
-  for (var i = 0; i < 5000 && !stopped(); i++) {
+  final ctrl = c.read(gameProvider.notifier);
+  for (var i = 0; i < 10000; i++) {
+    await ctrl.idle;
+    // Let any follow-up work (a re-pump, the start-up microtask) begin.
     await Future<void>.delayed(Duration.zero);
+    if (ctrl.isIdle) return;
   }
-  for (var i = 0; i < 20; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
+  fail('the controller never became idle');
 }
 
 /// The human (S) plays like a Medium bot, acknowledging every hand result.
@@ -201,6 +196,51 @@ void main() {
     }
     expect(skipped, greaterThan(0), reason: 'Skip was offered at least once');
   });
+
+  test(
+    'Skip keeps inputs locked while the first move is being chosen',
+    () async {
+      var start = Engine.newMatch(matchSeed: 8, firstDealer: Seats.west);
+      for (
+        var i = 0;
+        i < 1000 && !(start.turn == Seats.south && Engine.canSkip(start));
+        i++
+      ) {
+        start = step(start, const MediumBot());
+      }
+      expect(start.turn, Seats.south);
+      expect(Engine.canSkip(start), isTrue);
+
+      final store = MemoryLocalStore();
+      final firstMove = Completer<GameAction>();
+      var calls = 0;
+      final container = ProviderContainer(
+        overrides: testOverrides(
+          store,
+          initial: saved(start, acknowledgedHand: start.handNumber - 1),
+          thinker: (s, bot) =>
+              ++calls == 1 ? firstMove.future : fastThinker(s, bot),
+        ),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(gameProvider.notifier);
+      final skipping = controller.skipToHandEnd();
+      expect(container.read(gameProvider).busy, isTrue);
+      expect(
+        await controller.play(botAction(start, const MediumBot()).move),
+        'Please wait.',
+      );
+      await controller.skipToHandEnd();
+      expect(calls, 1);
+      expect(store.matchWrites, 0);
+
+      firstMove.complete(botAction(start, const MediumBot()));
+      await skipping;
+      final session = container.read(gameProvider);
+      expect(session.busy, isFalse);
+      expect(session.match!.awaitingHandAck, isTrue);
+    },
+  );
 
   test('resume after being killed mid-hand continues identically', () async {
     // Uninterrupted run.

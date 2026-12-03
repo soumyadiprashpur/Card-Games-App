@@ -62,7 +62,11 @@ class SeatView {
       turn: s.turn,
       scores: s.scores,
       myHand: s.hands[seat],
-      handCounts: List.unmodifiable([for (final h in s.hands) h.length]),
+      handCounts: List.unmodifiable([
+        for (var other = 0; other < s.hands.length; other++)
+          s.hands[other].length +
+              (!isBidder && other == s.bidder && s.faceDown != null ? 1 : 0),
+      ]),
       auction: s.auction,
       passed: s.passed,
       highBid: s.highBid,
@@ -72,15 +76,16 @@ class SeatView {
       bidder: s.bidder,
       bid: s.bid,
       trumpChoice: (isBidder || s.trumpRevealed) ? s.trumpChoice : null,
-      hasFaceDownCard: s.faceDown != null,
+      hasFaceDownCard: isBidder && s.faceDown != null,
       myFaceDownCard: isBidder ? s.faceDown : null,
       trumpSuit: (isBidder || s.trumpRevealed) ? s.trumpSuit : null,
       trumpRevealed: s.trumpRevealed,
       revealedTrumpCard: s.revealedTrumpCard,
-      // Public: these are only set once trump has been revealed.
-      revealedBy: s.revealedBy,
-      revealTrick: s.revealTrick,
-      revealForced: s.revealForced,
+      // Public once trump has been revealed; masked before that in case a
+      // state ever carries them early.
+      revealedBy: s.trumpRevealed ? s.revealedBy : null,
+      revealTrick: s.trumpRevealed ? s.revealTrick : null,
+      revealForced: s.trumpRevealed && s.revealForced,
       multiplier: s.multiplier,
       doubledBy: s.doubledBy,
       redoubledBy: s.redoubledBy,
@@ -104,7 +109,8 @@ class SeatView {
   final List<int> scores;
   final List<Card> myHand;
 
-  /// Cards held by each seat (not counting the face-down card).
+  /// Cards held by each seat. Other seats count a hidden seventh card in the
+  /// bidder's total so they cannot tell which trump option was chosen.
   final List<int> handCounts;
   final List<AuctionCall> auction;
   final List<bool> passed;
@@ -120,8 +126,8 @@ class SeatView {
   /// The bidder's choice: known only to the bidder until trump is revealed.
   final TrumpChoice? trumpChoice;
 
-  /// With 7th card, everyone knows the bidder has a face-down card; only the bidder knows
-  /// which card it is ([myFaceDownCard]).
+  /// Only the bidder can see whether a seventh card was set aside before its
+  /// reveal, and only they see its identity in [myFaceDownCard].
   final bool hasFaceDownCard;
   final Card? myFaceDownCard;
 

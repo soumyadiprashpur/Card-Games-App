@@ -22,6 +22,12 @@ import 'view.dart';
 /// Bidding, trump choice and doubling are decided by the same play-outs from
 /// sampled deals. Everything is derived from the view, the legal moves and
 /// the given [Rng], so the bot is deterministic and never sees hidden cards.
+///
+/// HardBot holds only numbers, so it can be sent to an isolate.
+///
+/// VM/AOT only (Android, iOS, desktop): the simulator packs hands into
+/// 64-bit integer masks (bit 32 marks a reveal call), which JavaScript
+/// numbers on the web cannot hold.
 class HardBot extends Bot {
   const HardBot({
     this.playWorlds = 100,
@@ -32,20 +38,24 @@ class HardBot extends Bot {
     this.doubleWorlds = 150,
     this.bidThreshold = 0.5,
     this.overPartnerMargin = 0.15,
-    this.doubleThreshold = 0.45,
+    this.doubleThreshold = 0.32,
     this.redoubleThreshold = 0.72,
     this.sacrificeFloor = 0.3,
     this.sacrificeMargin = 0.2,
-  });
+    this.revealMargin = 50,
+  }) : assert(rolloutExactCards <= exactCards,
+            'rolloutExactCards must not exceed exactCards');
 
   /// Worlds sampled for each card-play decision.
   final int playWorlds;
 
-  /// Search exactly (no heuristic play-out) once at most this many cards
-  /// remain in the hand at the decision.
+  /// Search exactly (no heuristic play-out) when at most this many cards
+  /// are left in all four hands together at the decision (32 at the start
+  /// of play, 4 fewer per trick).
   final int exactCards;
 
-  /// Inside a play-out, switch to exact search at this many cards.
+  /// Inside a play-out, switch to exact search once this many cards are
+  /// left in all hands together. Must not exceed [exactCards].
   final int rolloutExactCards;
 
   /// Deals sampled for a bid decision.
@@ -76,8 +86,15 @@ class HardBot extends Bot {
   /// (in expected score).
   final double sacrificeMargin;
 
+  /// Call for a reveal only when its average play-out value beats the best
+  /// card by more than this (value units: ±1000 for made/set plus the
+  /// card-point margin). The play-outs see every card, so they treat the
+  /// reveal as free; this margin stands for what it gives away.
+  final double revealMargin;
+
   @override
   Move choose(SeatView v, List<Move> legal, Rng rng) {
+    assert(!identical(1, 1.0), 'HardBot needs 64-bit integers (not the web)');
     if (legal.length == 1) return legal.single;
     if (legal.contains(const ClaimPairMove())) return const ClaimPairMove();
     switch (v.phase) {
@@ -86,11 +103,23 @@ class HardBot extends Bot {
       case Phase.trumpSelect:
         return ChooseTrumpMove(_trump(v, rng));
       case Phase.doubleOpp:
-        return _bidderChance(v, rng) < doubleThreshold
+        final us = v.scores[Seats.team(v.seat)];
+        final them = v.scores[1 - Seats.team(v.seat)];
+        // Their gain if they make, against ours if they go down, at ×2
+        // instead of ×1, in match-winning chances.
+        final lose = _eq(us, them + 1) - _eq(us, them + 2);
+        final gain = _eq(us, them - 2) - _eq(us, them - 1);
+        final shift = _breakEven(gain, lose) - 0.5;
+        return _bidderChance(v, rng) < doubleThreshold + shift
             ? const DoubleMove()
             : const NoDoubleMove();
       case Phase.doubleBidTeam:
-        return _bidderChance(v, rng) > redoubleThreshold
+        final us = v.scores[Seats.team(v.seat)];
+        final them = v.scores[1 - Seats.team(v.seat)];
+        final gain = _eq(us + 4, them) - _eq(us + 2, them);
+        final lose = _eq(us - 2, them) - _eq(us - 4, them);
+        final shift = _breakEven(lose, gain) - 0.5;
+        return _bidderChance(v, rng) > redoubleThreshold + shift
             ? const RedoubleMove()
             : const NoRedoubleMove();
       case Phase.play:
@@ -110,28 +139,25 @@ class HardBot extends Bot {
     final partner = Seats.partner(me);
     final deals = _sampleDeals(v, rng, bidWorlds);
     final sim = _Sim();
-    // My team's points with me as bidder, per deal and trump option.
-    final pts = [
-      for (final d in deals)
-        [
-          for (final o in TrumpChoice.values)
-            _playDeal(d, me, lowest, o, sim, rng),
-        ],
-    ];
-    double chance(int target) {
-      var best = 0.0;
-      for (var o = 0; o < 6; o++) {
-        var w = 0.0, tot = 0.0;
-        for (var i = 0; i < deals.length; i++) {
-          tot += deals[i].weight;
-          if (pts[i][o] >= target) w += deals[i].weight;
+    // Chance of making the cheapest legal contract with our best trump.
+    var mine = 0.0;
+    for (final choice in TrumpChoice.values) {
+      var wonWeight = 0.0, totalWeight = 0.0;
+      for (final deal in deals) {
+        totalWeight += deal.weight;
+        if (_playDeal(deal, me, lowest, choice, sim).made) {
+          wonWeight += deal.weight;
         }
-        if (tot > 0 && w / tot > best) best = w / tot;
       }
-      return best;
+      if (totalWeight > 0) mine = math.max(mine, wonWeight / totalWeight);
     }
-
-    final mine = chance(lowest);
+    // Near the end of the match a make or a set matters more or less.
+    final us = v.scores[Seats.team(me)];
+    final them = v.scores[1 - Seats.team(me)];
+    final threshold = bidThreshold +
+        _breakEven(_eq(us, them) - _eq(us - 1, them),
+            _eq(us + 1, them) - _eq(us, them)) -
+        0.5;
     final hb = v.highBid, hbSeat = v.highBidder;
     // Chance that [seat] makes the standing bid with a guessed trump.
     double standing(int seat) {
@@ -139,7 +165,7 @@ class HardBot extends Bot {
       for (final d in deals) {
         final o = _modelChoice(d.first[seat], rng);
         tot += d.weight;
-        if (_playDeal(d, seat, hb!, o, sim, rng) >= hb) w += d.weight;
+        if (_playDeal(d, seat, hb!, o, sim).made) w += d.weight;
       }
       return tot > 0 ? w / tot : 0.0;
     }
@@ -147,13 +173,13 @@ class HardBot extends Bot {
     if (hb != null && hbSeat == partner) {
       // Taking the contract from the partner only raises it; do so only
       // when we are clearly the better bidder.
-      if (mine < bidThreshold) return const PassMove();
+      if (mine < threshold) return const PassMove();
       if (mine < standing(partner) + overPartnerMargin) {
         return const PassMove();
       }
       return BidMove(lowest);
     }
-    if (mine >= bidThreshold) return BidMove(lowest);
+    if (mine >= threshold) return BidMove(lowest);
     if (hb != null && hbSeat != null && mine >= sacrificeFloor) {
       // Passing lets the opponents play: worth (1 - 2q) to us; bidding is
       // worth (2p - 1). Outbid them when that is better.
@@ -177,9 +203,9 @@ class HardBot extends Bot {
     for (final d in deals) {
       tot += d.weight;
       for (final o in TrumpChoice.values) {
-        final p = _playDeal(d, v.seat, bid, o, sim, rng);
-        if (p >= bid) made[o.index] += d.weight;
-        points[o.index] += d.weight * p;
+        final result = _playDeal(d, v.seat, bid, o, sim);
+        if (result.made) made[o.index] += d.weight;
+        points[o.index] += d.weight * result.points;
       }
     }
     if (tot <= 0) return best;
@@ -196,18 +222,66 @@ class HardBot extends Bot {
   // ------------------------------------------------------------- doubling
 
   /// Estimated chance that the bidding team makes its contract.
+  ///
+  /// The bidder knows its own choice. Everyone else models the bidder the
+  /// way HardBot chooses trump: for each sampled set of the bidder's first
+  /// four cards, the option that does best over deals the bidder itself
+  /// could imagine (it cannot see our cards), then scored on deals that are
+  /// consistent with our own view.
   double _bidderChance(SeatView v, Rng rng) {
     final bidder = v.bidder!;
     final bid = v.bid!;
-    final deals = _sampleDeals(v, rng, doubleWorlds);
     final sim = _Sim();
     var w = 0.0, tot = 0.0;
-    for (final d in deals) {
-      final o = v.seat == bidder
-          ? v.trumpChoice!
-          : _modelChoice(d.first[bidder], rng);
-      tot += d.weight;
-      if (_playDeal(d, bidder, bid, o, sim, rng) >= bid) w += d.weight;
+    if (v.seat == bidder) {
+      for (final d in _sampleDeals(v, rng, doubleWorlds)) {
+        tot += d.weight;
+        if (_playDeal(d, bidder, bid, v.trumpChoice!, sim).made) {
+          w += d.weight;
+        }
+      }
+      return tot > 0 ? w / tot : 0.5;
+    }
+    final hands = math.max(1, doubleWorlds ~/ _bidderHandDeals);
+    final keepBidder = [for (var x = 0; x < 4; x++) x == bidder];
+    final keepBoth = [for (var x = 0; x < 4; x++) x == bidder || x == v.seat];
+    final made = List<double>.filled(6, 0);
+    final pts = List<double>.filled(6, 0);
+    for (final d in _sampleDeals(v, rng, hands)) {
+      // The bidder's own view of its options.
+      made.fillRange(0, 6, 0);
+      pts.fillRange(0, 6, 0);
+      for (var k = 0; k < _bidderModelDeals; k++) {
+        final b = _redeal(d, keepBidder, rng, (_) => 1);
+        for (final o in TrumpChoice.values) {
+          final r = _playDeal(b, bidder, bid, o, sim);
+          if (r.made) made[o.index]++;
+          pts[o.index] += r.points;
+        }
+      }
+      var choice = TrumpChoice.values.first;
+      var bestScore = double.negativeInfinity;
+      for (final o in TrumpChoice.values) {
+        final score = made[o.index] + pts[o.index] / 1000;
+        if (score > bestScore) {
+          bestScore = score;
+          choice = o;
+        }
+      }
+      // That choice on deals we consider possible.
+      for (var k = 0; k < _bidderHandDeals; k++) {
+        final e = k == 0
+            ? d
+            : _redeal(d, keepBoth, rng, (first) {
+                var wt = 1.0;
+                for (var x = 0; x < 4; x++) {
+                  if (x != v.seat) wt *= _callWeight(v, x, first[x]);
+                }
+                return wt;
+              });
+        tot += e.weight;
+        if (_playDeal(e, bidder, bid, choice, sim).made) w += e.weight;
+      }
     }
     return tot > 0 ? w / tot : 0.5;
   }
@@ -272,7 +346,7 @@ class HardBot extends Bot {
         }
         if (m != double.negativeInfinity) callVal += m;
       }
-      if (callVal > bestVal) best = const CallRevealMove();
+      if (callVal > bestVal + revealMargin * total) best = const CallRevealMove();
     }
     if (total <= 0) return legal.first;
     return best;
@@ -451,12 +525,13 @@ class _Sim {
     return t.clamp(minBid, maxBid);
   }
 
+  bool get madeContract => pts[bidder & 1] >= target;
+
   /// Hand result from the bidding team's side: ±1000 for made/set plus the
   /// card-point margin.
   int value() {
     final bt = bidder & 1;
-    final made = pts[bt] >= target;
-    return (made ? 1000 : -1000) + pts[bt] - pts[1 - bt];
+    return (madeContract ? 1000 : -1000) + pts[bt] - pts[1 - bt];
   }
 }
 
@@ -681,7 +756,9 @@ class _Evaluator {
 
   final int exactCards;
   final int rolloutExactCards;
-  final List<_Sim> _stack = List.generate(48, (_) => _Sim());
+  /// One level per card left (at most 32) plus one reveal call and the
+  /// final position, with room to spare.
+  final List<_Sim> _stack = List.generate(40, (_) => _Sim());
 
   /// Bidding team's value of [s] (which is not modified).
   int value(_Sim s) {
@@ -748,6 +825,39 @@ class _Evaluator {
 // ===================================================================
 // Sampling worlds.
 
+/// Chance that a team wins the match from scores [us] / [them], in a simple
+/// model: either team bids each hand and makes it 65% of the time.
+double _eq(int us, int them) {
+  if (us >= matchWinScore || them <= -matchWinScore) return 1;
+  if (us <= -matchWinScore || them >= matchWinScore) return 0;
+  return _equity[us + 5][them + 5];
+}
+
+final List<List<double>> _equity = () {
+  final e = List.generate(11, (_) => List<double>.filled(11, 0.5));
+  double at(int a, int b) {
+    if (a >= 6 || b <= -6) return 1;
+    if (a <= -6 || b >= 6) return 0;
+    return e[a + 5][b + 5];
+  }
+
+  const p = 0.65;
+  for (var it = 0; it < 500; it++) {
+    for (var a = -5; a <= 5; a++) {
+      for (var b = -5; b <= 5; b++) {
+        e[a + 5][b + 5] = 0.5 * (p * at(a + 1, b) + (1 - p) * at(a - 1, b)) +
+            0.5 * (p * at(a, b + 1) + (1 - p) * at(a, b - 1));
+      }
+    }
+  }
+  return e;
+}();
+
+/// The success chance at which a gamble that loses [lose] on failure and
+/// wins [win] on success breaks even.
+double _breakEven(double lose, double win) =>
+    lose + win <= 0 ? 0.5 : lose / (lose + win);
+
 double _sigmoid(double x) => 1 / (1 + math.exp(-x));
 
 /// Rough strength of a 4-card first deal (as MediumBot measures it).
@@ -789,7 +899,7 @@ double _callWeight(SeatView v, int seat, int f4) {
 
 /// A likely trump choice for a bidder whose first four cards are [f4]:
 /// usually its longest suit, sometimes something else.
-TrumpChoice _modelChoice(int f4, Rng rng) {
+TrumpChoice _modelChoice(int f4, Rng rng, {bool allowSeventh = true}) {
   var bestSuit = -1, bestScore = -1, bestLen = 0;
   for (var s = 0; s < 4; s++) {
     final inSuit = f4 & _sm(s);
@@ -804,12 +914,17 @@ TrumpChoice _modelChoice(int f4, Rng rng) {
   }
   if (rng.nextInt(100) < 80) {
     if (bestLen >= 2) return TrumpChoice.values[bestSuit];
+    if (allowSeventh && _maskPts(f4) < 2) return TrumpChoice.seventhCard;
     return TrumpChoice.joker;
   }
-  // Otherwise spread over the suits by length (and a little Joker).
-  final weights = [for (var s = 0; s < 4; s++) _pop(f4 & _sm(s)) * 4 + 1, 2];
+  // Otherwise spread over the suits by length, Joker and the seventh card.
+  final weights = [
+    for (var s = 0; s < 4; s++) _pop(f4 & _sm(s)) * 4 + 1,
+    2,
+    if (allowSeventh) 2,
+  ];
   var r = rng.nextInt(weights.fold(0, (a, b) => a + b));
-  for (var i = 0; i < 5; i++) {
+  for (var i = 0; i < weights.length; i++) {
     r -= weights[i];
     if (r < 0) return TrumpChoice.values[i];
   }
@@ -868,10 +983,46 @@ List<_Deal> _sampleDeals(SeatView v, Rng rng, int n) {
   return deals;
 }
 
-/// Plays a whole hand from deal [d] with [bidder] choosing [choice];
-/// returns the bidding team's card points.
-int _playDeal(
-    _Deal d, int bidder, int bid, TrumpChoice choice, _Sim s, Rng rng) {
+/// Deals per sampled bidder hand when judging a contract from outside.
+const int _bidderHandDeals = 5;
+
+/// Imagined deals the modelled bidder uses to choose its trump.
+const int _bidderModelDeals = 24;
+
+/// A deal like [d] in which the first four cards of the seats marked in
+/// [keep] stay put and every other card is dealt again at random.
+_Deal _redeal(
+    _Deal d, List<bool> keep, Rng rng, double Function(List<int> first) weight) {
+  var kept = 0;
+  for (var x = 0; x < 4; x++) {
+    if (keep[x]) kept |= d.first[x];
+  }
+  final pool = [
+    for (var c = 0; c < 32; c++)
+      if (kept & (1 << c) == 0) c,
+  ];
+  _shuffle(pool, rng);
+  var k = 0;
+  final first = List<int>.filled(4, 0);
+  for (var x = 0; x < 4; x++) {
+    if (keep[x]) {
+      first[x] = d.first[x];
+      continue;
+    }
+    for (var j = 0; j < 4; j++) {
+      first[x] |= 1 << pool[k++];
+    }
+  }
+  final second = [
+    for (var x = 0; x < 4; x++) [for (var j = 0; j < 4; j++) pool[k++]],
+  ];
+  return _Deal(first, second, weight(first));
+}
+
+/// Plays a whole hand and checks the bidding team's card points against
+/// its final target, including any marriage claimed during the roll-out.
+({int points, bool made}) _playDeal(
+    _Deal d, int bidder, int bid, TrumpChoice choice, _Sim s) {
   for (var x = 0; x < 4; x++) {
     var m = d.first[x];
     for (final c in d.second[x]) {
@@ -908,14 +1059,18 @@ int _playDeal(
       s.play(m);
     }
   }
-  return s.pts[bidder & 1];
+  return (points: s.pts[bidder & 1], made: s.madeContract);
 }
 
 /// A sampled play-phase world.
 class _World {
-  _World(this.sim, this.weight);
+  _World(this.sim, this.weight, this.bidderFirst);
   final _Sim sim;
   final double weight;
+
+  /// The cards guessed to be the bidder's first four (0 if we are the
+  /// bidder): a sampled hidden 7th card never comes from these.
+  final int bidderFirst;
 }
 
 /// Worlds consistent with a play-phase view.
@@ -927,7 +1082,7 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
 
   var played = 0;
   final playedBy = List<int>.filled(4, 0);
-  final voids = List<int>.filled(5, 0); // suit bits; slot 4 = face-down
+  final voids = List<int>.filled(4, 0); // suit bits per seat
   void scanTrick(List<PlayedCard> t) {
     if (t.isEmpty) return;
     final led = t.first.card.suit.index;
@@ -975,18 +1130,11 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
     fixedBidder = 1 << _ci(rc);
     known |= fixedBidder;
   }
-  final hiddenFaceDown = !isBidder && v.hasFaceDownCard;
-  // The bidder could not follow these suits, so the face-down card is not
-  // of them either.
-  voids[4] = voids[bidder];
-
-  final cap = List<int>.filled(5, 0);
+  final cap = List<int>.filled(4, 0);
   for (var x = 0; x < 4; x++) {
     if (x == me) continue;
     cap[x] = v.handCounts[x] - (x == bidder ? _pop(fixedBidder) : 0);
   }
-  if (hiddenFaceDown) cap[4] = 1;
-
   final unseen = [
     for (var c = 0; c < 32; c++)
       if (known & (1 << c) == 0) c,
@@ -996,6 +1144,7 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
   final worlds = <_World>[];
   for (var i = 0; i < n; i++) {
     final slots = _dealSlots(unseen, cap, voids, rng);
+    if (slots == null) break;
     final s = _Sim();
     for (var x = 0; x < 4; x++) {
       s.hand[x] = x == me ? myMask : slots[x];
@@ -1005,9 +1154,7 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
     s.bid = v.bid!;
     s.revealed = v.trumpRevealed;
     s.mustTrump = v.mustPlayTrump;
-    s.faceDown = isBidder
-        ? (v.myFaceDownCard == null ? -1 : _ci(v.myFaceDownCard!))
-        : (hiddenFaceDown ? _top(slots[4]) : -1);
+    s.faceDown = v.myFaceDownCard == null ? -1 : _ci(v.myFaceDownCard!);
     for (var k = 0; k < v.currentTrick.length; k++) {
       s.trick[k] = _ci(v.currentTrick[k].card);
     }
@@ -1038,13 +1185,23 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
 
     if (trumpKnown) {
       s.trump = trumpSuit;
-    } else if (hiddenFaceDown) {
-      s.trump = s.faceDown >> 3;
     } else {
-      final o = _modelChoice(f4[bidder], rng);
-      s.trump = o == TrumpChoice.seventhCard ? -1 : o.suit?.index ?? -1;
+      // Before a reveal, the seventh-card option looks like every other
+      // choice. It can only use a card the bidder still has from batch two.
+      final seventhOptions = s.hand[bidder] & ~f4[bidder];
+      final choice = _modelChoice(
+        f4[bidder], rng, allowSeventh: seventhOptions != 0,
+      );
+      if (choice == TrumpChoice.seventhCard) {
+        final seventh = _pickBits(seventhOptions, 1, rng);
+        s.faceDown = _top(seventh);
+        s.hand[bidder] &= ~seventh;
+        s.trump = s.faceDown >> 3;
+      } else {
+        s.trump = choice.suit?.index ?? -1;
+      }
     }
-    worlds.add(_World(s, w));
+    worlds.add(_World(s, w, f4[bidder]));
   }
   return worlds;
 }
@@ -1074,35 +1231,40 @@ int _pickBits(int m, int k, Rng rng) {
   return r;
 }
 
-/// Deals [unseen] into slots 0–4 with capacities [cap], avoiding suits in
-/// [voids]. Falls back to ignoring voids if they cannot all be honoured.
-List<int> _dealSlots(List<int> unseen, List<int> cap, List<int> voids, Rng rng) {
+/// Deals [unseen] into seats with capacities [cap], avoiding suits in [voids].
+List<int>? _dealSlots(List<int> unseen, List<int> cap, List<int> voids, Rng rng) {
   final cards = List<int>.of(unseen);
-  for (var attempt = 0; attempt < 40; attempt++) {
-    _shuffle(cards, rng);
-    final ignoreVoids = attempt >= 30;
-    int eligible(int c) {
-      var n = 0;
-      for (var x = 0; x < 5; x++) {
-        if (cap[x] > 0 && (ignoreVoids || voids[x] & (1 << (c >> 3)) == 0)) {
-          n++;
-        }
-      }
-      return n;
+  int eligible(int card) {
+    var count = 0;
+    for (var seat = 0; seat < 4; seat++) {
+      if (cap[seat] > 0 && voids[seat] & (1 << (card >> 3)) == 0) count++;
     }
+    return count;
+  }
 
+  final choices = List<int>.filled(32, 0);
+  for (final card in cards) {
+    choices[card] = eligible(card);
+  }
+  for (var attempt = 0; attempt < 30; attempt++) {
+    _shuffle(cards, rng);
     final order = List<int>.of(cards);
-    if (!ignoreVoids) {
-      final e = {for (final c in order) c: eligible(c)};
-      order.sort((a, b) => e[a]!.compareTo(e[b]!));
+    // Most constrained cards first, keeping shuffled order for ties.
+    final pos = List<int>.filled(32, 0);
+    for (var i = 0; i < order.length; i++) {
+      pos[order[i]] = i;
     }
+    order.sort((a, b) {
+      final byChoices = choices[a].compareTo(choices[b]);
+      return byChoices != 0 ? byChoices : pos[a].compareTo(pos[b]);
+    });
     final left = List<int>.of(cap);
-    final out = List<int>.filled(5, 0);
+    final out = List<int>.filled(4, 0);
     var ok = true;
     for (final c in order) {
       var tot = 0;
-      for (var x = 0; x < 5; x++) {
-        if (left[x] > 0 && (ignoreVoids || voids[x] & (1 << (c >> 3)) == 0)) {
+      for (var x = 0; x < 4; x++) {
+        if (left[x] > 0 && voids[x] & (1 << (c >> 3)) == 0) {
           tot += left[x];
         }
       }
@@ -1111,8 +1273,8 @@ List<int> _dealSlots(List<int> unseen, List<int> cap, List<int> voids, Rng rng) 
         break;
       }
       var r = rng.nextInt(tot);
-      for (var x = 0; x < 5; x++) {
-        if (left[x] > 0 && (ignoreVoids || voids[x] & (1 << (c >> 3)) == 0)) {
+      for (var x = 0; x < 4; x++) {
+        if (left[x] > 0 && voids[x] & (1 << (c >> 3)) == 0) {
           r -= left[x];
           if (r < 0) {
             out[x] |= 1 << c;
@@ -1124,8 +1286,38 @@ List<int> _dealSlots(List<int> unseen, List<int> cap, List<int> voids, Rng rng) 
     }
     if (ok) return out;
   }
-  // Unreachable in practice: capacities always sum to the unseen count.
-  return List<int>.filled(5, 0);
+
+  // A greedy deal can strand a card even when a valid assignment exists.
+  // Try moving earlier cards into other legal slots to make room for it.
+  final owners = [
+    for (var seat = 0; seat < 4; seat++)
+      for (var i = 0; i < cap[seat]; i++) seat,
+  ];
+  if (owners.length != cards.length) return null;
+  final assigned = List<int>.filled(owners.length, -1);
+  bool assign(int card, List<bool> visited) {
+    for (var slot = 0; slot < owners.length; slot++) {
+      if (visited[slot] || voids[owners[slot]] & (1 << (card >> 3)) != 0) {
+        continue;
+      }
+      visited[slot] = true;
+      final earlier = assigned[slot];
+      if (earlier == -1 || assign(earlier, visited)) {
+        assigned[slot] = card;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  for (final card in cards) {
+    if (!assign(card, List<bool>.filled(owners.length, false))) return null;
+  }
+  final out = List<int>.filled(4, 0);
+  for (var slot = 0; slot < owners.length; slot++) {
+    out[owners[slot]] |= 1 << assigned[slot];
+  }
+  return out;
 }
 
 // ===================================================================
@@ -1186,7 +1378,7 @@ String? debugCheckHardBotSim(MatchState s, Move move, MatchState after) {
       return 'final points differ';
     }
     if (r.target != sim.target) return 'targets differ';
-    if ((r.scoreChange! > 0) != (sim.value() > 0)) return 'results differ';
+    if ((r.scoreChange! > 0) != sim.madeContract) return 'results differ';
     return null;
   }
   final want = _simFromState(after);
@@ -1204,6 +1396,90 @@ String? debugCheckHardBotSim(MatchState s, Move move, MatchState after) {
       want.pts[1] != sim.pts[1] ||
       want.pairBy != sim.pairBy) {
     return 'state differs after $move';
+  }
+  return null;
+}
+
+/// Test and tuning hook: [bot]'s estimate that the bidding team makes its
+/// contract, as used for doubling, from view [v] (any seat, after the
+/// trump choice).
+double debugBidderChance(HardBot bot, SeatView v, Rng rng) =>
+    bot._bidderChance(v, rng);
+
+/// Test hook: samples [n] play-phase worlds for view [v] and checks that
+/// each one is consistent with it. Returns the first problem, or null.
+///
+/// Checks: our own hand is exact; every other seat holds as many cards as
+/// [SeatView.handCounts] says (a sampled hidden 7th card counts for the
+/// bidder); known voids are respected; our own face-down card and a
+/// revealed 7th card still in the bidder's hand are where they belong; a
+/// sampled hidden 7th card is not one of the bidder's guessed first four
+/// and sets the trump suit; and all 32 cards appear exactly once across
+/// the hands, the face-down card and the played cards.
+String? debugCheckSampledWorlds(SeatView v, Rng rng, int n) {
+  final me = v.seat;
+  final bidder = v.bidder!;
+  final myMask = _maskOf(v.myHand);
+  var played = 0;
+  final voids = List<int>.filled(4, 0);
+  for (final t in [...v.completedTricks.map((t) => t.cards), v.currentTrick]) {
+    if (t.isEmpty) continue;
+    final led = t.first.card.suit.index;
+    for (final p in t) {
+      played |= 1 << _ci(p.card);
+      if (p.card.suit.index != led) voids[p.seat] |= 1 << led;
+    }
+  }
+  final worlds = _sampleWorlds(v, rng, n);
+  if (worlds.length != n) return 'could not sample $n consistent worlds';
+  for (var i = 0; i < worlds.length; i++) {
+    final w = worlds[i];
+    final s = w.sim;
+    String fail(String m) => 'world $i: $m';
+    if (s.hand[me] != myMask) return fail('own hand changed');
+    var all = played;
+    var count = _pop(played);
+    for (var x = 0; x < 4; x++) {
+      if (all & s.hand[x] != 0) return fail('seat $x holds a used card');
+      all |= s.hand[x];
+      count += _pop(s.hand[x]);
+      final held = _pop(s.hand[x]) + (x == bidder && s.faceDown >= 0 ? 1 : 0);
+      if (x != me && held != v.handCounts[x]) {
+        return fail('seat $x holds $held cards, view says ${v.handCounts[x]}');
+      }
+      for (var suit = 0; suit < 4; suit++) {
+        if (voids[x] & (1 << suit) != 0 && s.hand[x] & _sm(suit) != 0) {
+          return fail('seat $x holds suit $suit it is void in');
+        }
+      }
+    }
+    if (s.faceDown >= 0) {
+      if (all & (1 << s.faceDown) != 0) return fail('face-down card reused');
+      all |= 1 << s.faceDown;
+      count++;
+      if (s.trump != s.faceDown >> 3) return fail('trump is not the 7th card');
+      if (me == bidder) {
+        if (s.faceDown != _ci(v.myFaceDownCard!)) {
+          return fail('own face-down card changed');
+        }
+      } else if (w.bidderFirst & (1 << s.faceDown) != 0) {
+        return fail('hidden 7th card taken from the first deal');
+      }
+    } else if (me == bidder && v.myFaceDownCard != null) {
+      return fail('own face-down card missing');
+    }
+    final rc = v.revealedTrumpCard;
+    if (rc != null && played & (1 << _ci(rc)) == 0 &&
+        s.hand[bidder] & (1 << _ci(rc)) == 0) {
+      return fail('revealed 7th card not in the bidder\'s hand');
+    }
+    if (all != _cardBits || count != 32) {
+      return fail('cards missing or duplicated ($count cards)');
+    }
+    if ((me == bidder || v.trumpRevealed) &&
+        s.trump != (v.trumpSuit?.index ?? -1)) {
+      return fail('known trump changed');
+    }
   }
   return null;
 }

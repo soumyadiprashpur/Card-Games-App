@@ -1,7 +1,9 @@
 import 'package:engine_29/engine_29.dart' hide Card;
 import 'package:material_ui/material_ui.dart';
 
+import '../game/providers.dart';
 import 'playing_card.dart';
+import 'theme.dart';
 
 /// The cards in the middle of the table. When a trick is won, it stays put
 /// for a moment (winner highlighted), then the four cards slide to the
@@ -10,22 +12,16 @@ class TrickArea extends StatefulWidget {
   const TrickArea({
     super.key,
     required this.currentTrick,
-    required this.lastTrick,
-    required this.completedCount,
-    required this.handNumber,
+    required this.collectingTrick,
     required this.slotOf,
     required this.exitOf,
     required this.cardWidth,
     this.trumpSuit,
     this.nameOf,
-    this.hold = const Duration(milliseconds: 450),
-    this.slide = const Duration(milliseconds: 400),
   });
 
   final List<PlayedCard> currentTrick;
-  final CompletedTrick? lastTrick;
-  final int completedCount;
-  final int handNumber;
+  final CompletedTrick? collectingTrick;
 
   /// Where each seat's card sits in the trick area.
   final Alignment Function(int seat) slotOf;
@@ -39,8 +35,6 @@ class TrickArea extends StatefulWidget {
 
   /// Seat names for the "Won by East · 3 pts" label during the hold.
   final String Function(int seat)? nameOf;
-  final Duration hold;
-  final Duration slide;
 
   @override
   State<TrickArea> createState() => _TrickAreaState();
@@ -50,33 +44,35 @@ class _TrickAreaState extends State<TrickArea>
     with SingleTickerProviderStateMixin {
   // One controller covers the pause and the slide (no Timer needed).
   late final AnimationController _ctrl =
-      AnimationController(vsync: this, duration: widget.hold + widget.slide)
-        ..addStatusListener((s) {
-          if (s == AnimationStatus.completed && mounted) {
-            setState(() => _collecting = null);
-          }
-        });
+      AnimationController(
+        vsync: this,
+        duration: trickHoldDuration + trickSlideDuration,
+      )..addStatusListener((s) {
+        if (s == AnimationStatus.completed && mounted) {
+          setState(() => _collecting = null);
+        }
+      });
   CompletedTrick? _collecting;
+
+  @override
+  void initState() {
+    super.initState();
+    _startCollection();
+  }
 
   @override
   void didUpdateWidget(TrickArea old) {
     super.didUpdateWidget(old);
-    final newTrick =
-        widget.handNumber == old.handNumber &&
-        widget.completedCount > old.completedCount &&
-        widget.lastTrick != null;
-    if (newTrick) {
-      _collecting = widget.lastTrick;
-      _ctrl.forward(from: 0);
-    } else if (widget.currentTrick.isNotEmpty ||
-        widget.handNumber != old.handNumber) {
-      _stop();
-    }
+    if (widget.collectingTrick != old.collectingTrick) _startCollection();
   }
 
-  void _stop() {
-    _ctrl.stop();
-    _collecting = null;
+  void _startCollection() {
+    _collecting = widget.collectingTrick;
+    if (_collecting == null) {
+      _ctrl.stop();
+    } else {
+      _ctrl.forward(from: 0);
+    }
   }
 
   @override
@@ -118,10 +114,10 @@ class _TrickAreaState extends State<TrickArea>
     return AnimatedBuilder(
       animation: _ctrl,
       builder: (context, _) {
-        final total = (widget.hold + widget.slide).inMicroseconds;
-        final elapsed = _ctrl.value * total - widget.hold.inMicroseconds;
+        final total = (trickHoldDuration + trickSlideDuration).inMicroseconds;
+        final elapsed = _ctrl.value * total - trickHoldDuration.inMicroseconds;
         final v = Curves.easeIn.transform(
-          (elapsed / widget.slide.inMicroseconds).clamp(0.0, 1.0),
+          (elapsed / trickSlideDuration.inMicroseconds).clamp(0.0, 1.0),
         );
         final name = widget.nameOf;
         return Stack(
@@ -166,14 +162,14 @@ class _WonLabel extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
     decoration: BoxDecoration(
-      color: const Color(0xE63A0812),
+      color: Royal.velvetDark.withValues(alpha: 0.9),
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFFE9C46A), width: 1.5),
+      border: Border.all(color: Royal.gold, width: 1.5),
     ),
     child: Text(
       text,
       style: const TextStyle(
-        color: Color(0xFFE9C46A),
+        color: Royal.gold,
         fontWeight: FontWeight.w800,
         fontSize: 14,
       ),

@@ -20,12 +20,14 @@ List<Override> testOverrides(
   MemoryLocalStore store, {
   SavedMatch? initial,
   BotThinker thinker = fastThinker,
+  Duration trickPause = Duration.zero,
+  Duration revealPause = Duration.zero,
 }) => [
   localStoreProvider.overrideWithValue(store),
   initialMatchProvider.overrideWithValue(initial),
   botDelayProvider.overrideWithValue(Duration.zero),
-  trickPauseProvider.overrideWithValue(Duration.zero),
-  revealPauseProvider.overrideWithValue(Duration.zero),
+  trickPauseProvider.overrideWithValue(trickPause),
+  revealPauseProvider.overrideWithValue(revealPause),
   botThinkerProvider.overrideWithValue(thinker),
 ];
 
@@ -33,8 +35,14 @@ Widget appWith(
   MemoryLocalStore store, {
   SavedMatch? initial,
   BotThinker thinker = fastThinker,
+  Duration trickPause = Duration.zero,
 }) => ProviderScope(
-  overrides: testOverrides(store, initial: initial, thinker: thinker),
+  overrides: testOverrides(
+    store,
+    initial: initial,
+    thinker: thinker,
+    trickPause: trickPause,
+  ),
   child: const TwentyNineApp(),
 );
 

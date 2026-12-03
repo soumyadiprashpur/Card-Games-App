@@ -24,7 +24,7 @@ class RulesScreen extends StatelessWidget {
     ),
     (
       'Choosing trump',
-      'The winner secretly picks one of six: ♠, ♥, ♦, ♣ (that suit is trump), '
+      'The winner secretly picks a suit (Spades, Hearts, Diamonds or Clubs), '
           'Joker (no trump — also kept hidden), or 7th card (your 7th card sets the trump; '
           'you see it, but it stays face down until trump is revealed). '
           'Nobody else knows until someone asks to see trump.',

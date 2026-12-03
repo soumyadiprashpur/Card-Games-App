@@ -62,6 +62,7 @@ abstract final class Engine {
   /// Starts a new match. Hand 1 is dealt immediately and the auction begins.
   static MatchState newMatch(
       {required int matchSeed, required int firstDealer}) {
+    RangeError.checkValueInInterval(firstDealer, 0, 3, 'firstDealer');
     final empty = MatchState(
       matchSeed: matchSeed,
       handNumber: 0,
@@ -187,6 +188,9 @@ abstract final class Engine {
   static ApplyResult apply(MatchState s, GameAction action) {
     if (s.phase == Phase.matchEnd) {
       return const Rejected(RejectCode.matchOver, 'The match has ended.');
+    }
+    if (action.seat < 0 || action.seat >= Seats.names.length) {
+      return Rejected(RejectCode.notYourTurn, 'Invalid seat ${action.seat}.');
     }
     if (action.expectedVersion != s.stateVersion) {
       return Rejected(RejectCode.wrongVersion,
@@ -443,6 +447,8 @@ abstract final class Engine {
       trumpSuit: d.trumpSuit,
       trumpRevealed: d.trumpRevealed,
       revealedBy: d.revealedBy,
+      revealTrick: d.revealTrick,
+      revealForced: d.revealForced,
       multiplier: d.multiplier,
       target: target,
       pairClaimedBy: d.pairClaimedBy,

@@ -2,108 +2,16 @@ import 'package:engine_29/engine_29.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/game/game_controller.dart';
-import 'package:twentynine/src/game/providers.dart';
-import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/ui/playing_card.dart';
+import 'package:twentynine/src/ui/hand_view.dart';
+import 'package:twentynine/src/ui/trick_area.dart';
 import 'package:twentynine/src/ui/table_text.dart';
+import 'package:twentynine/src/ui/table_screen.dart';
+import 'package:twentynine/src/persistence/local_store.dart';
 
 import 'test_helpers.dart';
 
-// ------------------------------------------------------------ state builders
-
-/// Dealer W: South wins the bid at 16, chooses [choice]; nobody doubles.
-/// Play starts with East on turn.
-MatchState southBids(int seed, TrumpChoice choice) {
-  var s = Engine.newMatch(matchSeed: seed, firstDealer: Seats.west);
-  s = apply(s, Seats.south, const BidMove(16));
-  s = apply(s, Seats.east, const PassMove());
-  s = apply(s, Seats.north, const PassMove());
-  s = apply(s, Seats.west, const PassMove());
-  s = apply(s, Seats.south, ChooseTrumpMove(choice));
-  s = apply(s, Seats.east, const NoDoubleMove());
-  return apply(s, Seats.west, const NoDoubleMove());
-}
-
-/// Dealer W: East wins the bid at 16 and chooses [choice]. North declines
-/// to double; South (the human) is next to decide.
-MatchState eastBidsUntilSouthDoubles(int seed, TrumpChoice choice) {
-  var s = Engine.newMatch(matchSeed: seed, firstDealer: Seats.west);
-  s = apply(s, Seats.south, const PassMove());
-  s = apply(s, Seats.east, const BidMove(16));
-  s = apply(s, Seats.north, const PassMove());
-  s = apply(s, Seats.west, const PassMove());
-  s = apply(s, Seats.east, ChooseTrumpMove(choice));
-  return apply(s, Seats.north, const NoDoubleMove());
-}
-
-/// One move by whoever is on turn, never calling for a reveal.
-MatchState stepNoReveal(MatchState s) {
-  final legal = Engine.legalActions(s, s.turn!);
-  var mv = botAction(s, const EasyBot()).move;
-  if (mv is CallRevealMove) mv = legal.firstWhere((m) => m is PlayCardMove);
-  return apply(s, s.turn!, mv);
-}
-
-/// Plays on (no reveals) from [s] until [stop] holds, within the same hand.
-MatchState? playUntil(MatchState s, bool Function(MatchState) stop) {
-  final hand = s.handNumber;
-  while (s.phase == Phase.play && s.handNumber == hand) {
-    if (stop(s)) return s;
-    s = stepNoReveal(s);
-  }
-  return null;
-}
-
-bool canCall(MatchState s, int seat) =>
-    s.turn == seat &&
-    Engine.legalActions(s, seat).contains(const CallRevealMove());
-
-/// Searches seeds for a position; fails the test if none is found.
-MatchState find2(MatchState? Function(int seed) attempt) {
-  for (var seed = 1; seed < 400; seed++) {
-    final s = attempt(seed);
-    if (s != null) return s;
-  }
-  fail('no seed gives the wanted position');
-}
-
-/// South bid [choice]; a bot seat called for a reveal; play continues to
-/// South's turn.
-MatchState botRevealedThenSouth(TrumpChoice choice) => find2((seed) {
-  final at = playUntil(
-    southBids(seed, choice),
-    (s) => s.turn != Seats.south && canCall(s, s.turn!),
-  );
-  if (at == null) return null;
-  final revealed = apply(at, at.turn!, const CallRevealMove());
-  return playUntil(revealed, (s) => s.turn == Seats.south);
-});
-
-/// A thinker whose bots call for a reveal whenever they may.
-Future<GameAction> revealingThinker(MatchState s, Bot bot) async {
-  if (Engine.legalActions(s, s.turn!).contains(const CallRevealMove())) {
-    return GameAction(
-      seat: s.turn!,
-      move: const CallRevealMove(),
-      actionId: 'r-${s.stateVersion}',
-      expectedVersion: s.stateVersion,
-    );
-  }
-  return botAction(s, const EasyBot());
-}
-
-Future<void> openTable(
-  WidgetTester tester,
-  MatchState s, {
-  BotThinker thinker = fastThinker,
-  Size size = portrait,
-}) async {
-  setScreen(tester, size);
-  await tester.pumpWidget(
-    appWith(MemoryLocalStore(), initial: saved(s), thinker: thinker),
-  );
-  await tester.pump();
-}
+import 'ui_states.dart';
 
 final trumpBack = find.byWidgetPredicate(
   (w) => w is CardBack && w.label == 'Trump card, face down',
@@ -149,8 +57,8 @@ void main() {
     final s = eastBidsUntilSouthDoubles(4, TrumpChoice.spades);
     expect(s.turn, Seats.south);
     await openTable(tester, s);
-    expect(find.text('TRUMP · hidden'), findsOneWidget);
-    expect(find.text('East chose'), findsOneWidget);
+    expect(find.text('TRUMP'), findsOneWidget);
+    expect(find.text('Only East knows'), findsOneWidget);
     expect(find.text('Trump: hidden'), findsOneWidget);
     expect(trumpBack, findsOneWidget);
     expect(find.text('Only you know'), findsNothing);
@@ -162,18 +70,6 @@ void main() {
     final m = containerOf(tester).read(gameProvider).match!;
     expect(m.log.first.move, const NoDoubleMove());
     await letBotsPlay(tester); // let the bots finish their turns
-  });
-
-  MatchState southCanCall() => find2((seed) {
-    var s = Engine.newMatch(matchSeed: seed, firstDealer: Seats.west);
-    s = apply(s, Seats.south, const PassMove());
-    s = apply(s, Seats.east, const BidMove(16));
-    s = apply(s, Seats.north, const PassMove());
-    s = apply(s, Seats.west, const PassMove());
-    s = apply(s, Seats.east, const ChooseTrumpMove(TrumpChoice.hearts));
-    s = apply(s, Seats.north, const NoDoubleMove());
-    s = apply(s, Seats.south, const NoDoubleMove());
-    return playUntil(s, (s) => canCall(s, Seats.south));
   });
 
   testWidgets('Reveal trump button + confirm sends CallRevealMove', (
@@ -197,7 +93,9 @@ void main() {
     expect(find.textContaining('You revealed trump'), findsOneWidget);
     expect(
       find.textContaining(
-        RegExp('you must play a Hearts card|No Hearts: play any card'),
+        RegExp(
+          'you must play a Hearts card|No Hearts \\(trump\\) left: play any card',
+        ),
       ),
       findsOneWidget,
     );
@@ -241,6 +139,7 @@ void main() {
       seen = find.text('$who revealed trump: ♥︎ Hearts').evaluate().isNotEmpty;
     }
     expect(seen, isTrue, reason: 'banner names $who');
+    await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Revealed to everyone'), findsOneWidget);
     // The banner goes away after about 2.5 s.
     await tester.pump(const Duration(seconds: 3));
@@ -253,7 +152,8 @@ void main() {
     expect(s.trumpRevealed, isTrue);
     await openTable(tester, s);
     expect(find.text('NO\nTRUMP'), findsOneWidget);
-    expect(find.text('Revealed · Joker'), findsOneWidget);
+    expect(find.text('No trump (Joker)'), findsOneWidget);
+    expect(find.text('Revealed to everyone'), findsOneWidget);
     expect(find.text('No trump'), findsOneWidget); // chip
   });
 
@@ -269,12 +169,11 @@ void main() {
       }),
     );
     await openTable(tester, s);
-    final card = cardText(s.faceDown!);
     expect(
-      find.text('You must reveal and play your 7th card ($card)'),
+      find.text('Reveal and play your 7th card (${cardSpoken(s.faceDown!)})'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Tap: play your 7th card ($card)'));
+    await tester.tap(find.text('Play 7th card'));
     await tester.pump();
     final m = containerOf(tester).read(gameProvider).match!;
     expect(m.log.single.move, PlayCardMove(s.faceDown!));
@@ -301,7 +200,7 @@ void main() {
     );
     expect(
       find.text(
-        'Won by ${seatName(t.winner, Seats.south)} · '
+        'Won by ${seatRef(t.winner, Seats.south)} · '
         '${t.points} ${t.points == 1 ? 'pt' : 'pts'}',
       ),
       findsOneWidget,
@@ -312,11 +211,53 @@ void main() {
     expect(find.textContaining('Won by'), findsNothing);
   });
 
+  testWidgets('forced reveal in trick 8 is visible before the hand result', (
+    tester,
+  ) async {
+    final state = find2(
+      (seed) => playUntil(
+        southBids(seed, TrumpChoice.seventhCard),
+        (s) =>
+            s.trickNumber == 8 &&
+            s.currentTrick.length == 3 &&
+            s.turn == Seats.south &&
+            s.faceDown != null,
+      ),
+    );
+    setScreen(tester, const Size(360, 640));
+    const collection = Duration(milliseconds: 950);
+    await tester.pumpWidget(
+      appWith(
+        MemoryLocalStore(),
+        initial: saved(state),
+        trickPause: collection,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Play 7th card'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const ValueKey('reveal-banner')), findsOneWidget);
+    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Continue'), findsNothing);
+    await tester.pump(collection);
+    expect(find.text('Continue'), findsNothing);
+    await tester.pump(lastTrickRevealHold);
+    expect(find.text('Continue'), findsOneWidget);
+    expect(
+      find.textContaining('7th card played by you in trick 8'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   for (final size in const [
     Size(360, 740),
     Size(412, 915),
     Size(740, 360),
     Size(915, 412),
+    Size(360, 640),
+    Size(740, 336),
   ]) {
     testWidgets('trump slot states lay out at $size', (tester) async {
       final states = [
@@ -338,6 +279,121 @@ void main() {
         expect(tester.takeException(), isNull, reason: '$size ${s.phase}');
         await tester.pumpWidget(const SizedBox());
       }
+    });
+  }
+
+  for (final size in const [
+    Size(360, 640),
+    Size(360, 740),
+    Size(740, 336),
+    Size(740, 360),
+  ]) {
+    testWidgets('trick, seats and trump keep clear at $size', (tester) async {
+      await openTable(tester, southPrivateWithEastCard(), size: size);
+      final slotCard = tester.getRect(find.byKey(const ValueKey('trump-card')));
+      final slotTitle = tester.getRect(find.text('TRUMP'));
+      final privacy = tester.getRect(find.byKey(const ValueKey('trump-what')));
+      final east = tester.getRect(find.byKey(const ValueKey('plate-1')));
+      final onFelt = find.descendant(
+        of: find.byType(TrickArea),
+        matching: find.byType(PlayingCard),
+      );
+      expect(onFelt, findsWidgets);
+      for (final element in onFelt.evaluate()) {
+        final origin = find.byWidget(element.widget);
+        final card = tester.getRect(origin);
+        expect(
+          card.overlaps(slotCard),
+          isFalse,
+          reason: 'trick card vs trump card',
+        );
+        expect(
+          card.overlaps(slotTitle),
+          isFalse,
+          reason: 'trick card vs trump title',
+        );
+        expect(
+          card.overlaps(privacy),
+          isFalse,
+          reason: 'trick card vs trump caption',
+        );
+      }
+      expect(east.overlaps(slotTitle), isFalse, reason: 'East vs trump title');
+      expect(east.overlaps(slotCard), isFalse, reason: 'East vs trump card');
+      expect(slotCard.width, greaterThanOrEqualTo(44));
+      expect(
+        find.descendant(
+          of: find.byType(HandView),
+          matching: find.byType(PlayingCard),
+        ),
+        findsNWidgets(8),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('East’s bid badge and the forced seventh clear trump at $size', (
+      tester,
+    ) async {
+      final eastBid = find2(
+        (seed) => playUntil(
+          eastBidsPlay(seed, TrumpChoice.spades),
+          (s) =>
+              s.turn == Seats.south &&
+              s.currentTrick.any((p) => p.seat == Seats.east),
+        ),
+      );
+      for (final state in [eastBid, southForcedSeventh()]) {
+        await openTable(tester, state, size: size);
+        final slotTitle = tester.getRect(find.text('TRUMP'));
+        final slotCard = tester.getRect(
+          find.byKey(const ValueKey('trump-card')),
+        );
+        final east = tester.getRect(find.byKey(const ValueKey('plate-1')));
+        final onFelt = find.descendant(
+          of: find.byType(TrickArea),
+          matching: find.byType(PlayingCard),
+        );
+        final detail =
+            '${state.bidder} bidder, East $east, title $slotTitle, card $slotCard';
+        expect(east.overlaps(slotTitle), isFalse, reason: detail);
+        expect(east.overlaps(slotCard), isFalse, reason: detail);
+        for (final element in onFelt.evaluate()) {
+          final card = tester.getRect(find.byWidget(element.widget));
+          expect(
+            card.overlaps(slotTitle),
+            isFalse,
+            reason: '$detail, trick $card',
+          );
+          expect(
+            card.overlaps(slotCard),
+            isFalse,
+            reason: '$detail, trick $card',
+          );
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('picker options and confirm are accessible at $size', (
+      tester,
+    ) async {
+      await openTable(tester, southPicking(), size: size);
+      for (final label in [
+        'Spades',
+        'Hearts',
+        'Diamonds',
+        'Clubs',
+        'JOKER',
+        '7th\nCARD',
+      ]) {
+        expect(find.text(label).hitTestable(), findsOneWidget, reason: label);
+      }
+      await tester.tap(find.text('Hearts'));
+      await tester.pump(const Duration(milliseconds: 200));
+      final confirm = find.textContaining('Hearts trump');
+      expect(confirm.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   }
 }

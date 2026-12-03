@@ -6,13 +6,22 @@
 ## ▶ CURRENT STATE (2026-12-03 ~21:50 IST): read this first
 **Round in progress:** "check everything, fan out agents, find, plan and fix everything incl. minor things".
 
+**Latest review checkpoint:** Another session left substantial local engine, app logic and UI changes. The current Git baseline is `162e5b8` (audit reports and plan). Treat the working tree as authoritative. Three agents are reviewing the existing changes by owner before making fixes. The earlier 81/47 test counts are the pre-audit baseline. The emulator is connected, but the existing APK must be rebuilt from the verified source before accepting it. `app/test/failures/` currently contains generated golden diffs; exclude those from any commit.
+
+- The inherited logic and persistence code passed 45 focused tests. Its remaining findings include storage failure handling and concurrent-write coverage. The inherited UI tests report overflows in the trump chip and turn status on tight layouts.
+- The UI owner fixed the confirmed overflows and passed 24 focused tests. These cover 360×640, 360×740, 740×336 and 740×360, including tappable trump choices, the bidder's private and public reveal states, and the forced 7th-card banner before the trick-8 result. A follow-up East-bidder fixture still caught a crowded TRUMP title in a compact layout. The UI owner is narrowing that fix before the final rebuild.
+- App logic is frozen. All 53 focused tests passed and analysis is clean. The save-recovery changes preserve an original file when it cannot be moved safely. A failed stats write blocks hand acknowledgement or replacing the match until the event is durably recorded, which prevents losing or double-counting that result.
+- The 22:00 candidate APK built and installed successfully. The live checks on that candidate run under `app/build/deviceqa-review-20261203-215341/`, with current emulator saves backed up in that folder. These are candidate results until the remaining UI fix is rebuilt and rechecked.
+- The current engine rejects malformed seats, uses a deterministic fixture that explicitly chooses 7th card, and preserves known voids when sampling. `dart analyze` is clean, both full suites passed **87/87** (35 s and 29 s), and the transcript reached scoring. Default Hard won **18/20** against Medium over seat-swapped seeds 53300–53309 (12.6 ms mean and 116.9 ms max per non-forced decision, desktop JIT). The Easy-mode proxy won 15/20 (12.3 ms mean, 76.2 ms maximum). Reproduce with `dart run tool/hard_eval.dart matches 53300 53309`, appending `easy` for the proxy. Compared on those same seeds, reveal calls fell from 282 to 218 and doubles set the bidder 10/16 times. Android response time remains to be checked.
+- Emulator `emulator-5554` was running the 18:48 build at the start of verification. A separate copy of the acceptance script and fixtures is available at `app/build/deviceqa-review-20261203-215341/` and adds 360×640 portrait and 740×336 landscape. Before running it, save the emulator's **current** `match.json` and `stats.json` into that folder as `backup-match.json` and `backup-stats.json`; do not restore an older session's backups. Then build and install the APK from the final source.
+
 | Step | Status |
 |---|---|
 | Baseline | ✅ engine 81/81, app 47/47, analysis clean (18:45) |
 | Audit | ✅ engine+bots 14 findings, app logic 22, UI 34. Reports in `docs/audit/`. ⏳ The live emulator audit is still running; its findings go into `docs/audit/device.md` and to the UI fixer. |
 | Plan | ✅ `docs/PLAN-v3-fixes.md`: owners (ENGINE / APP-LOGIC / UI), one writer per file, and the API **contracts** between the APP-LOGIC and UI fixers (`GameSession.error`, `GameController.retry()`, busy guards, `GameSession.resumable`, `matchSeedProvider`, scaled `revealPauseProvider`) |
-| Fix: ENGINE (`packages/engine_29/**`) | ⏳ Code edits done; final Hard-vs-Medium benchmark running after re-tuning doubling (F1) and reveal calls (F2) |
-| Fix: APP-LOGIC (`app/lib/src/game|persistence`, `main.dart`, `app.dart`, controller/store tests, `test_helpers.dart`) | ⏳ Running |
+| Fix: ENGINE (`packages/engine_29/**`) | ✅ Final engine source, two full test runs, and default benchmark verified. Android device timing remains open. |
+| Fix: APP-LOGIC (`app/lib/src/game|persistence`, `main.dart`, `app.dart`, controller/store tests, `test_helpers.dart`) | ✅ 53 focused tests and analysis passed. |
 | Fix: UI (`app/lib/src/ui/**`, `widget_test.dart`, `trump_ui_test.dart`, new UI tests; new file `ui/felt_layout.dart`) | ⏳ Running |
 | Verify (both suites twice, APK build + install, `app/build/deviceqa/final-checks.ps1`, screenshots of portrait + landscape incl. 360×640 and 740×336, Hard-mode speed on device) | ❌ After the fixers |
 | Refix until clean → CHECKLIST.md + HANDOFF → report → **push to GitHub** | ❌ |

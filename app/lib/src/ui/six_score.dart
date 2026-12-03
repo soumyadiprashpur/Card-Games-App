@@ -1,5 +1,7 @@
+import 'package:engine_29/engine_29.dart' show Suit;
 import 'package:material_ui/material_ui.dart';
 
+import 'playing_card.dart';
 import 'theme.dart';
 
 /// One six-card: [shown] of its six pips are uncovered (0–6).
@@ -17,8 +19,7 @@ class SixCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pip = red ? '♥︎' : '♠︎';
-    final color = red ? Royal.cardRed : Royal.cardBlack;
+    final suit = red ? Suit.hearts : Suit.spades;
     final active = shown > 0;
     return Opacity(
       opacity: active ? 1 : 0.35,
@@ -48,13 +49,9 @@ class SixCard extends StatelessWidget {
           children: [
             for (var i = 0; i < 6; i++)
               Center(
-                child: Text(
-                  pip,
-                  style: TextStyle(
-                    color: color.withValues(alpha: i < shown ? 1 : 0.15),
-                    fontSize: width * 0.3,
-                    height: 1,
-                  ),
+                child: Opacity(
+                  opacity: i < shown ? 1 : 0.15,
+                  child: SuitMark(suit: suit, size: width * 0.3),
                 ),
               ),
           ],
@@ -103,7 +100,7 @@ class SixScore extends StatelessWidget {
             style: const TextStyle(color: Royal.textMuted, fontSize: 12),
           ),
           Text(
-            score > 0 ? '+$score' : '$score',
+            score > 0 ? '+$score' : (score < 0 ? '−${-score}' : '0'),
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w800,

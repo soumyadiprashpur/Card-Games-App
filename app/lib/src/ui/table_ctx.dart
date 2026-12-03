@@ -8,14 +8,19 @@ import 'table_text.dart';
 
 /// Everything the table widgets need, computed once per build.
 class TableCtx {
-  TableCtx({required this.m, required this.view, required this.busy})
-    : legal = (view.turn == m.humanSeat && !m.awaitingHandAck)
-          ? Engine.legalActions(m.state, m.humanSeat)
-          : const [];
+  TableCtx({
+    required this.m,
+    required this.view,
+    required this.busy,
+    this.collecting = false,
+  }) : legal = (!collecting && view.turn == m.humanSeat && !m.awaitingHandAck)
+           ? Engine.legalActions(m.state, m.humanSeat)
+           : const [];
 
   final SavedMatch m;
   final SeatView view;
   final bool busy;
+  final bool collecting;
   final List<Move> legal;
 
   int get human => m.humanSeat;
@@ -38,7 +43,12 @@ class TableCtx {
 
   /// The seat whose turn it is, unless a hand result is waiting.
   int? get activeSeat =>
-      m.awaitingHandAck || view.phase == Phase.matchEnd ? null : view.turn;
+      collecting || m.awaitingHandAck || view.phase == Phase.matchEnd
+      ? null
+      : view.turn;
+
+  int get trickNumber =>
+      collecting ? view.completedTricks.length : view.trickNumber;
 
   String name(int seat) => seatName(seat, human);
 }

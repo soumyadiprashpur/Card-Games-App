@@ -10,19 +10,20 @@ import 'theme.dart';
 import 'trump_slot.dart';
 
 /// What the human should do now, naming the suit where it matters.
-String turnPrompt(TableCtx ctx) {
+/// ("YOUR TURN" is shown above it, so it doesn't repeat that.)
+String turnPrompt(TableCtx ctx, {bool compact = false}) {
   final v = ctx.view;
   switch (v.phase) {
     case Phase.auction:
-      if (v.highBid == null) return 'Your turn: open at 16 or pass';
+      if (v.highBid == null) return 'Open the bidding at 16, or pass';
       return ctx.human == v.auctionHolder
-          ? 'Your turn: hold ${v.highBid} or go higher'
-          : 'Your turn: bid higher or pass';
+          ? 'Hold ${v.highBid}, or bid higher'
+          : 'Bid higher, or pass';
     case Phase.trumpSelect:
-      return 'Choose trump above. Only you will know it.';
+      return 'Choose trump above: only you will know it';
     case Phase.doubleOpp:
     case Phase.doubleBidTeam:
-      return 'Decide on the table above.';
+      return 'Decide on the table above';
     case Phase.matchEnd:
       return '';
     case Phase.play:
@@ -30,32 +31,35 @@ String turnPrompt(TableCtx ctx) {
   }
   final forced = ctx.forcedSeventh;
   if (forced != null) {
-    return 'You must reveal and play your 7th card (${cardText(forced.card)})';
+    return 'Reveal and play your 7th card (${cardSpoken(forced.card)})';
   }
   final pair = ctx.canClaimPair
-      ? ' You hold K+Q of trump: claim the pair!'
+      ? '\nYou hold the K and Q of trump: claim the pair'
       : '';
   if (v.mustPlayTrump && v.trumpSuit != null) {
     final s = v.trumpSuit!;
-    return v.myHand.any((c) => c.suit == s)
-        ? 'Trump is ${suitLabel(s)}: you must play a ${suitName(s)} card'
-        : 'No ${suitName(s)}: play any card';
+    if (!v.myHand.any((c) => c.suit == s)) {
+      return 'No ${suitName(s)} (trump) left: play any card$pair';
+    }
+    return compact
+        ? 'Trump is ${suitName(s)}: play a ${suitName(s)} card$pair'
+        : 'Trump is ${suitName(s)}: you must play a ${suitName(s)} card$pair';
   }
-  if (v.currentTrick.isEmpty) return 'Your lead: play any card.$pair';
+  if (v.currentTrick.isEmpty) return 'Your lead: play any card$pair';
   final led = v.currentTrick.first.card.suit;
   if (ctx.canCallReveal) {
-    return "You can't follow ${suitSym(led)}: play any card, or reveal trump";
+    if (compact) return 'No ${suitName(led)}: discard, or reveal trump';
+    return "You can't follow ${suitName(led)}: play any card, or reveal trump";
   }
   if (v.myHand.any((c) => c.suit == led)) {
-    return 'Follow ${suitLabel(led)}.$pair';
+    return 'Follow ${suitName(led)}$pair';
   }
-  return "You can't follow ${suitSym(led)}: play any card.$pair";
+  return "You can't follow ${suitName(led)}: play any card$pair";
 }
 
 /// What another seat is doing ("West is playing…").
 String waitingText(TableCtx ctx) {
   final v = ctx.view;
-  if (ctx.m.awaitingHandAck) return 'Hand over';
   final t = v.turn;
   if (t == null) return '';
   final who = ctx.name(t);
@@ -83,60 +87,112 @@ class StatusLine extends StatelessWidget {
     final cross = compact
         ? CrossAxisAlignment.start
         : CrossAxisAlignment.center;
+    final trickCount = v.phase == Phase.play
+        ? Text(
+            'Trick ${ctx.trickNumber} of 8',
+            textAlign: align,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Royal.textMuted, fontSize: 13),
+          )
+        : null;
+    const promptStyle = TextStyle(
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      fontSize: 14,
+      height: 1.25,
+    );
+    final waiting = ctx.collecting ? 'Collecting trick…' : waitingText(ctx);
+    if (!compact && v.phase == Phase.play) {
+      // A fixed height during play, so the felt above never jumps:
+      // ["YOUR TURN"] "Trick N of 8", then two lines for the prompt (or
+      // who is playing).
+      return SizedBox(
+        height: 60,
+        child: Column(
+          children: [
+            SizedBox(
+              height: 26,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (ctx.myTurn) ...[
+                    const Flexible(child: _YourTurnLabel(compact: false)),
+                    const SizedBox(width: 10),
+                  ],
+                  if (trickCount != null) Flexible(child: trickCount),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Center(
+                child: Text(
+                  ctx.myTurn ? turnPrompt(ctx) : waiting,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: ctx.myTurn
+                      ? promptStyle
+                      : promptStyle.copyWith(fontSize: 15),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (ctx.myTurn) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: cross,
         children: [
+          if (compact) ?trickCount,
+          _YourTurnLabel(compact: compact),
           Text(
-            'YOUR TURN',
-            style: TextStyle(
-              color: Royal.gold,
-              fontWeight: FontWeight.w900,
-              fontSize: compact ? 18 : 20,
-              letterSpacing: 1.5,
-              height: 1.1,
-            ),
-          ),
-          Text(
-            turnPrompt(ctx),
+            turnPrompt(ctx, compact: compact),
             textAlign: align,
-            maxLines: compact ? 4 : 2,
+            maxLines: compact ? 5 : 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: 14,
-            ),
+            style: promptStyle,
           ),
         ],
       );
     }
-    final sub = v.phase == Phase.play && !ctx.m.awaitingHandAck
-        ? 'Trick ${v.trickNumber} of 8'
-        : '';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: cross,
       children: [
+        if (compact) ?trickCount,
         Text(
-          waitingText(ctx),
+          waiting,
           textAlign: align,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            height: 1.3,
-          ),
-        ),
-        Text(
-          sub,
-          textAlign: align,
-          style: const TextStyle(color: Royal.textMuted, fontSize: 13),
+          style: promptStyle.copyWith(fontSize: 15),
         ),
       ],
     );
   }
+}
+
+class _YourTurnLabel extends StatelessWidget {
+  const _YourTurnLabel({required this.compact});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'YOUR TURN',
+    maxLines: 1,
+    softWrap: false,
+    style: TextStyle(
+      color: Royal.gold,
+      fontWeight: FontWeight.w900,
+      fontSize: compact ? 15 : 20,
+      letterSpacing: compact ? 0.8 : 1.5,
+      height: 1.1,
+    ),
+  );
 }
 
 /// Why Skip is (or isn't) available.
@@ -162,51 +218,96 @@ String skipReason(TableCtx ctx, bool canSkip) {
             : 'Your team has enough to stop them.');
 }
 
-Widget _lastTrickButton(BuildContext context, TableCtx ctx) =>
-    OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+Widget _lastTrickButton(
+  BuildContext context,
+  TableCtx ctx, {
+  bool compact = false,
+  bool iconOnly = false,
+}) {
+  final open = ctx.view.completedTricks.isEmpty
+      ? null
+      : () => showLastTrick(context, ctx);
+  const label = Text('Last trick', maxLines: 1, softWrap: false);
+  if (iconOnly) {
+    return Tooltip(
+      message: 'Last trick',
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(52, 48),
+          padding: EdgeInsets.zero,
+        ),
+        onPressed: open,
+        child: const Icon(Icons.history, size: 22, semanticLabel: 'Last trick'),
       ),
-      icon: const Icon(Icons.history, size: 18),
-      label: const Text('Last trick'),
-      onPressed: ctx.view.completedTricks.isEmpty
-          ? null
-          : () => showLastTrick(context, ctx),
     );
-
-Widget _skipButton(TableCtx ctx, WidgetRef ref) {
-  final ctrl = ref.read(gameProvider.notifier);
-  final can = ctrl.canSkip;
-  return Tooltip(
-    message: skipReason(ctx, can),
-    child: FilledButton.icon(
-      style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+  }
+  if (compact) {
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
       ),
-      icon: const Icon(Icons.skip_next, size: 18),
-      label: const Text('Skip'),
-      onPressed: can && !ctx.busy ? () => ctrl.skipToHandEnd() : null,
+      onPressed: open,
+      child: label,
+    );
+  }
+  return OutlinedButton.icon(
+    style: OutlinedButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
     ),
+    icon: const Icon(Icons.history, size: 18),
+    label: label,
+    onPressed: open,
   );
 }
 
-/// The Reveal trump / Claim pair button, when legal.
+Widget _skipButton(TableCtx ctx, WidgetRef ref, {bool compact = false}) {
+  final ctrl = ref.read(gameProvider.notifier);
+  final can = ctrl.canSkip;
+  final skip = can && !ctx.busy ? () => ctrl.skipToHandEnd() : null;
+  const label = Text('Skip', maxLines: 1, softWrap: false);
+  return Tooltip(
+    message: skipReason(ctx, can),
+    child: compact
+        ? FilledButton(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+            onPressed: skip,
+            child: label,
+          )
+        : FilledButton.icon(
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            icon: const Icon(Icons.skip_next, size: 18),
+            label: label,
+            onPressed: skip,
+          ),
+  );
+}
+
+/// The Reveal trump / Claim pair button, when legal. Always full size
+/// (48 dp tall, never scaled down).
 Widget? _middleButton(BuildContext context, WidgetRef ref, TableCtx ctx) {
+  final style = FilledButton.styleFrom(
+    minimumSize: const Size(48, 48),
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+  );
   if (ctx.canCallReveal) {
     return FilledButton.icon(
-      style: FilledButton.styleFrom(
-        backgroundColor: Royal.gold,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-      ),
+      key: const ValueKey('reveal-button'),
+      style: style,
       icon: const Icon(Icons.visibility),
-      label: const Text('Reveal trump'),
+      label: const Text('Reveal trump', maxLines: 1, softWrap: false),
       onPressed: ctx.busy ? null : () => confirmReveal(context, ref, ctx),
     );
   }
   if (ctx.canClaimPair) {
     return FilledButton.icon(
+      key: const ValueKey('pair-button'),
+      style: style,
       icon: const Icon(Icons.favorite),
-      label: const Text('Claim pair'),
+      label: const Text('Claim pair', maxLines: 1, softWrap: false),
       onPressed: ctx.busy
           ? null
           : () => sendMove(context, ref, const ClaimPairMove()),
@@ -215,7 +316,9 @@ Widget? _middleButton(BuildContext context, WidgetRef ref, TableCtx ctx) {
   return null;
 }
 
-/// Fixed row above the hand during play: [Last trick] … [Skip].
+/// Fixed row above the hand during play: [Last trick] … [Skip], with Reveal
+/// trump / Claim pair in the middle when legal. On narrow screens Last
+/// trick becomes an icon then, so the middle button keeps its full size.
 class PlayButtons extends ConsumerWidget {
   const PlayButtons({super.key, required this.ctx});
   final TableCtx ctx;
@@ -223,29 +326,38 @@ class PlayButtons extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final middle = _middleButton(context, ref, ctx);
-    return SizedBox(
-      height: 46,
-      child: Row(
-        children: [
-          _lastTrickButton(context, ctx),
-          Expanded(
-            child: Center(
-              child: middle == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: FittedBox(child: middle),
-                    ),
-            ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final narrow = box.maxWidth < 380;
+        return SizedBox(
+          height: 50,
+          child: Row(
+            children: [
+              _lastTrickButton(
+                context,
+                ctx,
+                iconOnly: middle != null && narrow,
+              ),
+              Expanded(
+                child: Center(
+                  child: middle == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: middle,
+                        ),
+                ),
+              ),
+              _skipButton(ctx, ref),
+            ],
           ),
-          _skipButton(ctx, ref),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-/// Landscape: the same actions stacked in a column on the right edge.
+/// Landscape: the contextual action full width, then both fixed buttons.
 class PlayButtonColumn extends ConsumerWidget {
   const PlayButtonColumn({super.key, required this.ctx});
   final TableCtx ctx;
@@ -257,13 +369,17 @@ class PlayButtonColumn extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (middle != null) ...[
-          FittedBox(fit: BoxFit.scaleDown, child: middle),
-          const SizedBox(height: 6),
-        ],
-        _lastTrickButton(context, ctx),
-        const SizedBox(height: 6),
-        _skipButton(ctx, ref),
+        if (middle != null) ...[middle, const SizedBox(height: 6)],
+        Row(
+          children: [
+            Expanded(
+              flex: 3,
+              child: _lastTrickButton(context, ctx, compact: true),
+            ),
+            const SizedBox(width: 6),
+            Expanded(flex: 2, child: _skipButton(ctx, ref, compact: true)),
+          ],
+        ),
       ],
     );
   }

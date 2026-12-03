@@ -11,7 +11,8 @@ class HomeScreen extends ConsumerWidget {
 
   Future<void> _newMatch(BuildContext context, WidgetRef ref) async {
     final session = ref.read(gameProvider);
-    if (session.inProgress) {
+    if (session.busy) return;
+    if (session.resumable) {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
@@ -66,9 +67,17 @@ class HomeScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (difficulty == null) return;
+    if (difficulty == null || !context.mounted) return;
     await ref.read(gameProvider.notifier).newMatch(difficulty);
-    if (context.mounted) context.go('/table');
+    if (!context.mounted) return;
+    final next = ref.read(gameProvider);
+    if (next.error case final error?) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Something went wrong: $error')));
+      return;
+    }
+    if (next.match != null) context.go('/table');
   }
 
   @override
@@ -106,18 +115,20 @@ class HomeScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 32),
-                if (session.inProgress) ...[
+                if (session.resumable) ...[
                   FilledButton.icon(
                     icon: const Icon(Icons.play_arrow),
                     label: const Text('Continue match'),
-                    onPressed: () => context.go('/table'),
+                    onPressed: session.busy ? null : () => context.go('/table'),
                   ),
                   const SizedBox(height: 12),
                 ],
-                (session.inProgress ? OutlinedButton.icon : FilledButton.icon)(
+                (session.resumable ? OutlinedButton.icon : FilledButton.icon)(
                   icon: const Icon(Icons.add),
                   label: const Text('New match vs bots'),
-                  onPressed: () => _newMatch(context, ref),
+                  onPressed: session.busy
+                      ? null
+                      : () => _newMatch(context, ref),
                 ),
                 const SizedBox(height: 24),
                 Wrap(

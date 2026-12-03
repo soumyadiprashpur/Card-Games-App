@@ -18,3 +18,4 @@ Thumbs.db
 *.bad
 *.tmp
 app/test/zz_*
+app/test/failures/

@@ -47,6 +47,61 @@ void main() {
     expect(File('${dir.path}/match.json.bad').existsSync(), isTrue);
   });
 
+  test('invalid UTF-8 and non-object records fall back safely', () async {
+    await File('${dir.path}/match.json').writeAsBytes([0xff, 0xfe]);
+    await File('${dir.path}/stats.json').writeAsString('[]');
+    await File('${dir.path}/settings.json').writeAsString('null');
+
+    expect(await store.loadMatch(), isNull);
+    expect((await store.loadStats()).matchesPlayed, 0);
+    expect((await store.loadSettings()).botSpeed, BotSpeed.normal);
+    expect(File('${dir.path}/match.json.bad').existsSync(), isTrue);
+    expect(File('${dir.path}/stats.json.bad').existsSync(), isTrue);
+    expect(File('${dir.path}/settings.json.bad').existsSync(), isTrue);
+
+    await File('${dir.path}/stats.json').writeAsString('{"matchesPlayed":"3"}');
+    await File('${dir.path}/settings.json').writeAsString('{"botSpeed":42}');
+    expect((await store.loadStats()).matchesPlayed, 0);
+    expect((await store.loadSettings()).botSpeed, BotSpeed.normal);
+  });
+
+  test('a failed quarantine preserves the source save', () async {
+    final save = File('${dir.path}/match.json');
+    await save.writeAsString('[]');
+    await Directory('${dir.path}/match.json.bad').create();
+
+    expect(await store.loadMatch(), isNull);
+    expect(await save.readAsString(), '[]');
+  });
+
+  test('loads recover when a temporary folder failure is resolved', () async {
+    final blocked = File('${dir.path}/blocked');
+    await blocked.create();
+    final blockedStore = FileLocalStore(Directory(blocked.path));
+    expect(await blockedStore.loadMatch(), isNull);
+    expect((await blockedStore.loadStats()).matchesPlayed, 0);
+
+    await blocked.delete();
+    await blockedStore.saveMatch(sample());
+    expect(await blockedStore.loadMatch(), isNotNull);
+  });
+
+  test('concurrent saves keep the final record and unrelated files', () async {
+    final foreignTemp = File('${dir.path}/notes.tmp');
+    final staleTemp = File('${dir.path}/match.json.123.0.tmp');
+    await foreignTemp.writeAsString('keep');
+    await staleTemp.writeAsString('partial write');
+
+    await Future.wait([
+      for (var i = 1; i <= 30; i++)
+        store.saveStats(LocalStats(matchesPlayed: i)),
+    ]);
+
+    expect((await store.loadStats()).matchesPlayed, 30);
+    expect(await staleTemp.exists(), isFalse);
+    expect(await foreignTemp.readAsString(), 'keep');
+  });
+
   test('clearMatch removes the match', () async {
     await store.saveMatch(sample());
     await store.clearMatch();

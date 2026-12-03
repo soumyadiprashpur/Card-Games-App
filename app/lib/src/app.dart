@@ -9,7 +9,8 @@ import 'ui/table_screen.dart';
 import 'ui/theme.dart';
 
 GoRouter buildRouter({required bool resumeMatch}) => GoRouter(
-  // A match in progress opens straight onto the table.
+  // A match to go back to (in progress, or its final result unseen) opens
+  // straight onto the table.
   initialLocation: resumeMatch ? '/table' : '/',
   routes: [
     GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
@@ -29,11 +30,36 @@ class TwentyNineApp extends ConsumerStatefulWidget {
 
 class _TwentyNineAppState extends ConsumerState<TwentyNineApp> {
   late final GoRouter _router = buildRouter(
-    resumeMatch: ref.read(gameProvider).inProgress,
+    resumeMatch: ref.read(gameProvider).resumable,
   );
+  late final AppLifecycleListener _lifecycle;
+  bool _foreground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Bots play only while the table is on screen and the app is visible.
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (s) {
+        _foreground =
+            s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
+        _syncBots();
+      },
+    );
+    _router.routerDelegate.addListener(_syncBots);
+    _syncBots();
+  }
+
+  void _syncBots() {
+    final onTable =
+        _router.routerDelegate.currentConfiguration.uri.path == '/table';
+    ref.read(gameProvider.notifier).setPaused(!(_foreground && onTable));
+  }
 
   @override
   void dispose() {
+    _router.routerDelegate.removeListener(_syncBots);
+    _lifecycle.dispose();
     _router.dispose();
     super.dispose();
   }

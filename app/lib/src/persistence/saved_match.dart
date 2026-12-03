@@ -44,6 +44,8 @@ class SavedMatch {
     required this.difficulty,
     required this.humanSeat,
     required this.statsRecorded,
+    this.matchId,
+    this.statsKey,
   }) : log = List.unmodifiable(log);
 
   final MatchState state;
@@ -54,8 +56,17 @@ class SavedMatch {
   final Difficulty difficulty;
   final int humanSeat;
 
-  /// True once this match's result has been added to local stats.
+  /// Legacy marker set at match end. Durable stats recovery uses [statsKey].
   final bool statsRecorded;
+
+  /// Unique id given when the match was started (`null` in older saves).
+  final int? matchId;
+
+  /// Key of the latest stats event of this match (a contract by the human's
+  /// team or the match end), written together with the move that caused it.
+  /// If the app was killed before the stats file was written, the event is
+  /// finished on next launch (`LocalStats.lastRecordedKey` differs).
+  final String? statsKey;
 
   /// The Hand Result screen must be shown (and bots paused) until dismissed.
   bool get awaitingHandAck {
@@ -68,6 +79,7 @@ class SavedMatch {
     List<GameAction>? log,
     int? acknowledgedHand,
     bool? statsRecorded,
+    String? statsKey,
   }) => SavedMatch(
     state: state ?? this.state,
     log: log ?? this.log,
@@ -75,6 +87,8 @@ class SavedMatch {
     difficulty: difficulty,
     humanSeat: humanSeat,
     statsRecorded: statsRecorded ?? this.statsRecorded,
+    matchId: matchId,
+    statsKey: statsKey ?? this.statsKey,
   );
 
   Map<String, Object?> toJson() => {
@@ -85,8 +99,11 @@ class SavedMatch {
     'difficulty': difficulty.name,
     'humanSeat': humanSeat,
     'statsRecorded': statsRecorded,
+    if (matchId != null) 'matchId': matchId,
+    if (statsKey != null) 'statsKey': statsKey,
   };
 
+  /// Throws on a malformed save; `FileLocalStore` sets such a file aside.
   factory SavedMatch.fromJson(Map<String, Object?> j) {
     if (j['format'] != 2) {
       throw FormatException('Unsupported save format: ${j['format']}');
@@ -99,6 +116,8 @@ class SavedMatch {
       difficulty: Difficulty.fromName(j['difficulty'] as String),
       humanSeat: j['humanSeat'] as int,
       statsRecorded: j['statsRecorded'] as bool,
+      matchId: j['matchId'] as int?,
+      statsKey: j['statsKey'] as String?,
     );
   }
 }

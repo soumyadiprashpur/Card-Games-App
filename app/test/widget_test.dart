@@ -1,11 +1,22 @@
 import 'package:engine_29/engine_29.dart' hide Card;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:twentynine/src/app.dart';
 import 'package:twentynine/src/game/game_controller.dart';
+import 'package:twentynine/src/game/providers.dart';
 import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/ui/six_score.dart';
 
 import 'test_helpers.dart';
+
+Widget seededApp(int seed) => ProviderScope(
+  overrides: [
+    ...testOverrides(MemoryLocalStore()),
+    matchSeedProvider.overrideWithValue(seed),
+  ],
+  child: const TwentyNineApp(),
+);
 
 void main() {
   testWidgets('first launch opens the home screen with no login', (
@@ -20,7 +31,11 @@ void main() {
 
   testWidgets('new match → table → the human can bid or pass', (tester) async {
     setScreen(tester, portrait);
-    await tester.pumpWidget(appWith(MemoryLocalStore()));
+    final seed = List.generate(
+      20,
+      (i) => i + 1,
+    ).firstWhere((seed) => Rng.derive([seed, 0xD]).nextInt(4) == Seats.west);
+    await tester.pumpWidget(seededApp(seed));
     await tester.pumpAndSettle();
     await tester.tap(find.text('New match vs bots'));
     await tester.pumpAndSettle();
@@ -30,19 +45,15 @@ void main() {
     expect(find.textContaining('Hand 1'), findsOneWidget);
     final container = containerOf(tester);
     final m = container.read(gameProvider).match!;
-    if (m.state.phase == Phase.auction && m.state.turn == Seats.south) {
-      await tester.tap(find.text('Pass'));
-      await tester.pump();
-      await letBotsPlay(tester);
-      expect(
-        container
-            .read(gameProvider)
-            .match!
-            .log
-            .any((a) => a.seat == Seats.south && a.move is PassMove),
-        isTrue,
-      );
-    }
+    expect(m.state.phase, Phase.auction);
+    expect(m.state.turn, Seats.south);
+    expect(find.text('Bid 16'), findsOneWidget);
+    await tester.tap(find.text('Pass'));
+    await tester.pump();
+    await letBotsPlay(tester);
+    final pass = container.read(gameProvider).match!.log.first;
+    expect(pass.seat, Seats.south);
+    expect(pass.move, const PassMove());
   });
 
   testWidgets('a saved match in progress opens straight on the table', (
@@ -57,7 +68,7 @@ void main() {
     expect(find.text('Pass'), findsOneWidget);
     expect(find.text('Bid 16'), findsOneWidget);
     expect(find.textContaining('Hold'), findsNothing);
-    expect(find.text('Your turn: open at 16 or pass'), findsOneWidget);
+    expect(find.text('Open the bidding at 16, or pass'), findsOneWidget);
     expect(find.text('YOUR TURN'), findsOneWidget);
     // The stepper raises the bid; it stops at 28.
     await tester.tap(find.byTooltip('Higher'));
@@ -84,7 +95,7 @@ void main() {
     await tester.pumpWidget(appWith(MemoryLocalStore(), initial: saved(s)));
     await tester.pumpAndSettle();
     expect(find.text('Hold 17'), findsOneWidget);
-    expect(find.text('Your turn: hold 17 or go higher'), findsOneWidget);
+    expect(find.text('Hold 17, or bid higher'), findsOneWidget);
   });
 
   testWidgets('a challenger gets no Hold button', (tester) async {
@@ -96,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Hold'), findsNothing);
     expect(find.text('Bid 17'), findsOneWidget);
-    expect(find.text('Your turn: bid higher or pass'), findsOneWidget);
+    expect(find.text('Bid higher, or pass'), findsOneWidget);
     // West's opening bid shows in its bubble.
     expect(find.text('16'), findsOneWidget);
   });
@@ -149,6 +160,8 @@ void main() {
       final black = sixes.firstWhere((c) => !c.red);
       expect(red.shown, score > 0 ? score : 0, reason: 'score $score');
       expect(black.shown, score < 0 ? -score : 0, reason: 'score $score');
+      final signed = score > 0 ? '+$score' : (score < 0 ? '−${-score}' : '0');
+      expect(find.text(signed), findsOneWidget);
     }
   });
 
@@ -157,47 +170,59 @@ void main() {
     Size(412, 915),
     Size(740, 360),
     Size(915, 412),
+    Size(360, 640),
+    Size(740, 336),
   ]) {
     final name = size.width > size.height ? 'landscape' : 'portrait';
     testWidgets(
-      'a whole match renders without layout errors, $name ${size.width.toInt()}x${size.height.toInt()}',
+      'fixed matches render without layout errors, $name ${size.width.toInt()}x${size.height.toInt()}',
       (tester) async {
         setScreen(tester, size);
-        await tester.pumpWidget(appWith(MemoryLocalStore()));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('New match vs bots'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Easy'));
-        await tester.pump();
-        final container = containerOf(tester);
-        final ctrl = container.read(gameProvider.notifier);
-        var sawPlay = false, sawResult = false, sawPicker = false;
-        for (var step = 0; step < 4000; step++) {
-          await tester.pump(const Duration(milliseconds: 5));
-          final m = container.read(gameProvider).match!;
-          if (m.state.phase == Phase.matchEnd && !m.awaitingHandAck) break;
-          if (m.awaitingHandAck) {
-            sawResult = true;
-            await tester.tap(find.text('Continue'));
-            continue;
+        for (final seed in [4, 29]) {
+          await tester.pumpWidget(
+            KeyedSubtree(key: ValueKey(seed), child: seededApp(seed)),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('New match vs bots'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Easy'));
+          await tester.pump();
+          final container = containerOf(tester);
+          final ctrl = container.read(gameProvider.notifier);
+          var sawPlay = false, sawResult = false, finished = false;
+          for (var step = 0; step < 4000; step++) {
+            await tester.pump(const Duration(milliseconds: 5));
+            final m = container.read(gameProvider).match!;
+            if (m.state.phase == Phase.matchEnd && !m.awaitingHandAck) {
+              finished = true;
+              break;
+            }
+            if (m.awaitingHandAck) {
+              sawResult = true;
+              await tester.tap(find.text('Continue'));
+              continue;
+            }
+            if (m.state.turn != m.humanSeat ||
+                container.read(gameProvider).busy) {
+              continue;
+            }
+            if (m.state.phase == Phase.play) sawPlay = true;
+            if (m.state.phase == Phase.trumpSelect) {
+              expect(find.text('JOKER'), findsOneWidget);
+            }
+            expect(
+              await ctrl.play(botAction(m.state, const EasyBot()).move),
+              isNull,
+              reason: 'seed $seed, step $step',
+            );
           }
-          if (m.state.turn != m.humanSeat ||
-              container.read(gameProvider).busy) {
-            continue;
-          }
-          if (m.state.phase == Phase.play) sawPlay = true;
-          if (m.state.phase == Phase.trumpSelect) {
-            sawPicker = true;
-            expect(find.text('JOKER'), findsOneWidget);
-          }
-          await ctrl.play(botAction(m.state, const EasyBot()).move);
+          await tester.pump(const Duration(seconds: 1));
+          expect(sawPlay, isTrue, reason: 'seed $seed');
+          expect(sawResult, isTrue, reason: 'seed $seed');
+          expect(finished, isTrue, reason: 'seed $seed reached the step cap');
+          expect(find.textContaining('the match'), findsOneWidget); // won/lost
+          expect(tester.takeException(), isNull, reason: 'seed $seed');
         }
-        await tester.pump(const Duration(seconds: 1));
-        expect(sawPlay, isTrue);
-        expect(sawResult, isTrue);
-        expect(sawPicker || true, isTrue); // the human may never win a bid
-        expect(find.textContaining('the match'), findsOneWidget); // won/lost
-        expect(tester.takeException(), isNull);
       },
     );
   }
@@ -213,6 +238,8 @@ void main() {
     await tester.pumpWidget(appWith(MemoryLocalStore(), initial: saved(s)));
     await letBotsPlay(tester);
     expect(find.text('Everyone passed'), findsOneWidget);
+    expect(find.textContaining('Hand 2 ·'), findsNothing);
+    expect(find.byTooltip('Home'), findsNothing);
     final container = containerOf(tester);
     expect(
       container.read(gameProvider).match!.state.stateVersion,

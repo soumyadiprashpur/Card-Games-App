@@ -1,8 +1,10 @@
 import 'package:engine_29/engine_29.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
+import 'felt_layout.dart';
 import 'playing_card.dart';
 import 'table_ctx.dart';
+import 'table_text.dart';
 import 'theme.dart';
 
 /// Shows the last completed trick: the four cards by seat, the winner
@@ -13,21 +15,11 @@ Future<void> showLastTrick(BuildContext context, TableCtx ctx) {
   final t = v.completedTricks.last;
   final number = v.completedTricks.length;
   final h = ctx.human;
-  final partner = Seats.partner(h);
-  final left = (h + 3) % 4;
-  final right = Seats.next(h);
-
-  Alignment slotOf(int seat) {
-    if (seat == partner) return Alignment.topCenter;
-    if (seat == left) return Alignment.centerLeft;
-    if (seat == right) return Alignment.centerRight;
-    return Alignment.bottomCenter;
-  }
 
   Widget slot(PlayedCard p) {
     final won = p.seat == t.winner;
     return Align(
-      alignment: slotOf(p.seat),
+      alignment: seatSlot(p.seat, h),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -67,7 +59,7 @@ Future<void> showLastTrick(BuildContext context, TableCtx ctx) {
             ),
             const SizedBox(height: 10),
             Text(
-              'Won by ${ctx.name(t.winner)} · '
+              'Won by ${seatRef(t.winner, h)} · '
               '${t.points} ${t.points == 1 ? 'pt' : 'pts'}',
               style: const TextStyle(
                 color: Royal.gold,
@@ -81,9 +73,9 @@ Future<void> showLastTrick(BuildContext context, TableCtx ctx) {
                 child: Text(
                   v.revealForced
                       ? 'Trump revealed in this trick: '
-                            '${ctx.name(v.revealedBy!)} played the 7th card'
+                            '${seatRef(v.revealedBy!, h)} played the 7th card'
                       : 'Trump revealed in this trick by '
-                            '${ctx.name(v.revealedBy!)}',
+                            '${seatRef(v.revealedBy!, h)}',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                 ),
@@ -146,41 +138,51 @@ class WonPile extends StatelessWidget {
     );
     return Semantics(
       button: v.completedTricks.isNotEmpty,
-      label: '${mine ? 'Your team' : 'Opponents'} won $n tricks',
+      label:
+          '${mine ? 'Your team' : 'Opponents'} won $n ${n == 1 ? 'trick' : 'tricks'}',
       excludeSemantics: true,
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: v.completedTricks.isEmpty
             ? null
             : () => showLastTrick(context, ctx),
-        child: Opacity(
-          opacity: n == 0 ? 0.4 : 1,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              stack,
-              const SizedBox(width: 4),
-              Column(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Opacity(
+              opacity: n == 0 ? 0.4 : 1,
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '×$n',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 15,
-                    ),
-                  ),
-                  Text(
-                    mine ? 'Us' : 'Them',
-                    style: const TextStyle(
-                      color: Royal.textMuted,
-                      fontSize: 12,
-                    ),
+                  stack,
+                  const SizedBox(width: 4),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '×$n',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 15,
+                        ),
+                      ),
+                      Text(
+                        mine ? 'Us' : 'Them',
+                        style: const TextStyle(
+                          color: Royal.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),

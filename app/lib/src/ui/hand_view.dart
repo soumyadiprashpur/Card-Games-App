@@ -11,19 +11,23 @@ import 'table_ctx.dart';
 ///
 /// Portrait: more than 4 cards in two rows of 4, otherwise one big row.
 /// Landscape: one overlapping fan. Playable cards are raised and the others
-/// dimmed, only while a card must be chosen. The face-down 7th card is not
-/// here: it lives in the TRUMP slot.
+/// dimmed, only while a card must be chosen. The face-down 7th card lives
+/// in the TRUMP slot (and joins the hand only when it is the last card).
 class HandView extends ConsumerWidget {
   const HandView({
     super.key,
     required this.ctx,
     this.landscape = false,
     this.landscapeCardWidth = 70,
+    this.maxCardWidth = 90,
   });
 
   final TableCtx ctx;
   final bool landscape;
   final double landscapeCardWidth;
+
+  /// Portrait card width cap (smaller on short screens).
+  final double maxCardWidth;
 
   static const _gap = 8.0;
 
@@ -38,7 +42,11 @@ class HandView extends ConsumerWidget {
     }
 
     final choosingCard = playable.any((mv) => mv is PlayCardMove);
-    final hand = sortedHand(ctx.view.myHand);
+    var hand = sortedHand(ctx.view.myHand);
+    // Trick 8 with only the face-down 7th card left: show it here too, so
+    // the hand row isn't empty and the card can be played from it (U24).
+    final forced = ctx.forcedSeventh;
+    if (hand.isEmpty && forced != null) hand = [forced.card];
     final trumpSuit = ctx.view.trumpSuit;
 
     Widget card(Card c, double w) {
@@ -83,7 +91,7 @@ class HandView extends ConsumerWidget {
             ),
           );
         }
-        final w = math.min(90.0, (box.maxWidth - 3 * _gap) / 4);
+        final w = math.min(maxCardWidth, (box.maxWidth - 3 * _gap) / 4);
         Widget row(List<Card> cs) => Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Row(

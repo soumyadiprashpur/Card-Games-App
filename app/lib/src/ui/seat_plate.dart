@@ -72,12 +72,12 @@ class SeatPlate extends StatelessWidget {
     final name = ctx.name(seat);
     final passed = v.phase == Phase.auction && v.passed[seat];
     final size = compact ? 34.0 : 42.0;
+    final showCount = !(v.phase == Phase.auction && v.handCounts[seat] == 0);
 
     final avatar = Stack(
       clipBehavior: Clip.none,
       children: [
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+        Container(
           width: size,
           height: size,
           alignment: Alignment.center,
@@ -108,6 +108,39 @@ class SeatPlate extends StatelessWidget {
             ),
           ),
         ),
+        if (showCount)
+          Positioned(
+            left: -14,
+            top: -6,
+            child: Tooltip(
+              message: cardsText(v.handCounts[seat]),
+              child: Container(
+                height: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: Royal.velvetDark,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: Royal.trim),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.style, size: 11, color: Royal.textMuted),
+                    const SizedBox(width: 2),
+                    Text(
+                      '${v.handCounts[seat]}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                        height: 1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         if (v.dealer == seat)
           Positioned(
             right: -4,
@@ -147,6 +180,7 @@ class SeatPlate extends StatelessWidget {
       child: Text(
         name,
         maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: onTurn ? Royal.velvetDark : Colors.white,
           fontWeight: FontWeight.w800,
@@ -154,14 +188,6 @@ class SeatPlate extends StatelessWidget {
         ),
       ),
     );
-
-    final count = v.phase == Phase.auction && v.handCounts[seat] == 0
-        ? null
-        : Text(
-            cardsText(v.handCounts[seat]) +
-                (v.bidder == seat && v.hasFaceDownCard ? ' + 7th' : ''),
-            style: const TextStyle(color: Royal.textMuted, fontSize: 12),
-          );
 
     Widget? extra;
     if (v.phase == Phase.auction) {
@@ -179,12 +205,16 @@ class SeatPlate extends StatelessWidget {
           children: [
             const Icon(Icons.gavel, size: 13, color: Royal.velvetDark),
             const SizedBox(width: 2),
-            Text(
-              'BID ${v.bid}',
-              style: const TextStyle(
-                color: Royal.velvetDark,
-                fontWeight: FontWeight.w900,
-                fontSize: 12,
+            Flexible(
+              child: Text(
+                'BID ${v.bid}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Royal.velvetDark,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12,
+                ),
               ),
             ),
           ],
@@ -199,15 +229,16 @@ class SeatPlate extends StatelessWidget {
         children: [
           avatar,
           const SizedBox(width: 6),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              tag,
-              ?count,
-              if (extra != null)
-                Padding(padding: const EdgeInsets.only(top: 1), child: extra),
-            ],
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                tag,
+                if (extra != null)
+                  Padding(padding: const EdgeInsets.only(top: 1), child: extra),
+              ],
+            ),
           ),
         ],
       );
@@ -218,14 +249,26 @@ class SeatPlate extends StatelessWidget {
           avatar,
           const SizedBox(height: 3),
           tag,
-          ?count,
           if (extra != null)
             Padding(padding: const EdgeInsets.only(top: 2), child: extra),
         ],
       );
     }
+    final facts = [
+      name,
+      if (showCount) cardsText(v.handCounts[seat]),
+      if (v.dealer == seat) 'dealer',
+      if (v.phase != Phase.auction && v.bidder == seat && v.bid != null)
+        'bid ${v.bid}',
+      if (v.phase == Phase.auction) ?lastCallText(v, seat)?.toLowerCase(),
+      if (passed) 'passed',
+      if (onTurn) 'on turn',
+    ];
     return Semantics(
-      label: '$name${onTurn ? ', on turn' : ''}',
+      key: ValueKey('plate-$seat'),
+      container: true,
+      label: facts.join(', '),
+      excludeSemantics: true,
       child: Opacity(opacity: passed ? 0.5 : 1, child: body),
     );
   }

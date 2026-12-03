@@ -85,6 +85,8 @@ class HandResult {
     this.trumpSuit,
     this.trumpRevealed = false,
     this.revealedBy,
+    this.revealTrick,
+    this.revealForced = false,
     this.multiplier,
     this.target,
     this.pairClaimedBy,
@@ -108,6 +110,14 @@ class HandResult {
   /// Seat that revealed trump (the caller, or the bidder for a forced
   /// 7th-card play); null if trump was never revealed.
   final int? revealedBy;
+
+  /// Trick in which trump was revealed; null if it was never revealed or
+  /// the result was saved before the reveal trick was recorded.
+  final int? revealTrick;
+
+  /// True when trump was revealed by the bidder's forced 7th-card play
+  /// (RULES.md §7.5) rather than by a call. False for older saves.
+  final bool revealForced;
   final int? multiplier;
   final int? target;
 
@@ -132,6 +142,8 @@ class HandResult {
         'trumpSuit': trumpSuit?.code,
         'trumpRevealed': trumpRevealed,
         'revealedBy': revealedBy,
+        'revealTrick': revealTrick,
+        'revealForced': revealForced,
         'multiplier': multiplier,
         'target': target,
         'pairClaimedBy': pairClaimedBy,
@@ -157,6 +169,8 @@ class HandResult {
           : Suit.fromCode(j['trumpSuit'] as String),
       trumpRevealed: j['trumpRevealed'] as bool? ?? false,
       revealedBy: j['revealedBy'] as int?,
+      revealTrick: j['revealTrick'] as int?,
+      revealForced: j['revealForced'] as bool? ?? false,
       multiplier: j['multiplier'] as int?,
       target: j['target'] as int?,
       pairClaimedBy: j['pairClaimedBy'] as int?,

@@ -3,13 +3,79 @@ import 'dart:math' as math;
 import 'package:engine_29/engine_29.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
+import 'table_text.dart';
 import 'theme.dart';
 
-const _red = Color(0xFFC62828);
-const _black = Color(0xFF1B1B1B);
-
 Color suitColor(Suit s) =>
-    (s == Suit.hearts || s == Suit.diamonds) ? _red : _black;
+    (s == Suit.hearts || s == Suit.diamonds) ? Royal.cardRed : Royal.cardBlack;
+
+/// A plain card-suit mark at any size, independent of emoji font fallback.
+class SuitMark extends StatelessWidget {
+  const SuitMark({super.key, required this.suit, required this.size});
+
+  final Suit suit;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _SuitPainter(suit));
+}
+
+class _SuitPainter extends CustomPainter {
+  const _SuitPainter(this.suit);
+
+  final Suit suit;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 100, size.height / 100);
+    final shape = Path();
+    switch (suit) {
+      case Suit.hearts:
+        shape
+          ..moveTo(50, 89)
+          ..cubicTo(41, 80, 6, 55, 6, 32)
+          ..cubicTo(6, 9, 35, 3, 50, 22)
+          ..cubicTo(65, 3, 94, 9, 94, 32)
+          ..cubicTo(94, 55, 59, 80, 50, 89)
+          ..close();
+      case Suit.diamonds:
+        shape
+          ..moveTo(50, 4)
+          ..lineTo(91, 50)
+          ..lineTo(50, 96)
+          ..lineTo(9, 50)
+          ..close();
+      case Suit.spades:
+        shape
+          ..moveTo(50, 5)
+          ..cubicTo(37, 20, 7, 41, 7, 59)
+          ..cubicTo(7, 76, 28, 84, 44, 69)
+          ..quadraticBezierTo(45, 84, 32, 94)
+          ..lineTo(68, 94)
+          ..quadraticBezierTo(55, 84, 56, 69)
+          ..cubicTo(72, 84, 93, 76, 93, 59)
+          ..cubicTo(93, 41, 63, 20, 50, 5)
+          ..close();
+      case Suit.clubs:
+        shape
+          ..addOval(const Rect.fromLTWH(29, 6, 42, 43))
+          ..addOval(const Rect.fromLTWH(7, 36, 45, 43))
+          ..addOval(const Rect.fromLTWH(48, 36, 45, 43))
+          ..moveTo(54, 56)
+          ..quadraticBezierTo(54, 82, 68, 94)
+          ..lineTo(32, 94)
+          ..quadraticBezierTo(46, 82, 46, 56)
+          ..close();
+    }
+    canvas.drawPath(shape, Paint()..color = suitColor(suit));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SuitPainter oldDelegate) => suit != oldDelegate.suit;
+}
 
 /// A playing card drawn with standard widgets.
 ///
@@ -37,7 +103,6 @@ class PlayingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = suitColor(card.suit);
     final w = width;
-    final sym = '${card.suit.symbol}︎';
     final marker = math.max(11.0, w * 0.2);
     final face = Container(
       width: w,
@@ -46,7 +111,7 @@ class PlayingCard extends StatelessWidget {
         color: Royal.ivory,
         borderRadius: BorderRadius.circular(w * 0.1),
         border: Border.all(
-          color: highlighted ? Royal.gold : const Color(0xFFCDBF9F),
+          color: highlighted ? Royal.gold : Royal.cardBorder,
           width: highlighted ? 3 : 1,
         ),
         boxShadow: [
@@ -54,7 +119,7 @@ class PlayingCard extends StatelessWidget {
             const BoxShadow(
               blurRadius: 10,
               spreadRadius: 2,
-              color: Color(0x99E9C46A),
+              color: Royal.goldGlow,
             ),
           const BoxShadow(
             blurRadius: 3,
@@ -83,19 +148,13 @@ class PlayingCard extends StatelessWidget {
                     letterSpacing: -0.5,
                   ),
                 ),
-                Text(
-                  sym,
-                  style: TextStyle(color: color, fontSize: w * 0.26, height: 1),
-                ),
+                SuitMark(suit: card.suit, size: w * 0.25),
               ],
             ),
           ),
           Align(
             alignment: const Alignment(0.2, 0.75),
-            child: Text(
-              sym,
-              style: TextStyle(color: color, fontSize: w * 0.52, height: 1),
-            ),
+            child: SuitMark(suit: card.suit, size: w * 0.49),
           ),
           if (card.points > 0)
             Align(
@@ -138,12 +197,29 @@ class PlayingCard extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: '${card.rank.code} of ${card.suit.name}${trump ? ', trump' : ''}',
+      label: '${cardSpoken(card)}${trump ? ', trump' : ''}'
+          '${enabled ? '' : ', not playable'}',
       button: onTap != null,
       enabled: enabled,
+      excludeSemantics: true,
       child: GestureDetector(
         onTap: enabled ? onTap : null,
-        child: Opacity(opacity: enabled ? 1 : 0.45, child: face),
+        child: enabled
+            ? face
+            : Stack(
+                children: [
+                  face,
+                  // A grey scrim keeps the rank readable but clearly "off".
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0x80766668),
+                        borderRadius: BorderRadius.circular(w * 0.1),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
       ),
     );
   }
