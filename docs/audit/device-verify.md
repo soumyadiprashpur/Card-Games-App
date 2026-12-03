@@ -50,3 +50,23 @@ Evidence folder: app/build/deviceqa-verify-20261203-235859/ (git-ignored).
 22. LOW: trick-to-trick pace is about 1.75 s, because the bot delay waits for the collection. Fix: overlap them (game_controller.dart, APP-LOGIC).
 23. INFO: the debug cold start takes 5-6 s; re-measure on a release build.
 24. INFO: final-checks.ps1 needs PS7 or the patched helpers; the forced-seventh check should wait for the Continue UI.
+
+# Final device re-check of b36b67b (2026-12-04 ~01:30)
+- **Scripted checks:** 9/9 PASS. The kit was updated for the intended wording: "Revealed to all", no-break spaces, and the forced-seventh check waiting for Continue.
+- **Findings 1-21:** 17 pass, 3 partial (6, 14, 15, 21), and #4 and #5 still fail at 360x640.
+- **Also passing:**
+  - gold button labels are readable;
+  - Hard mode: bot moves 790-870 ms apart, about 1.07 s trick to trick, no crash, restart resumes.
+
+**Remaining (sent to the UI fixer):**
+- N1, privacy: a non-bidder's chip shows "🔒 only you" for about 225 ms after someone else's reveal.
+- #4: the trick card overlaps the slot at 360x640.
+- #5: the double prompt covers the slot at 360x640.
+- N2: the rail's second status line is squeezed at 740x336.
+- N3: the BIDDING box overlaps the Partner avatar at 740x336.
+- N4: the 7th-card banner and won pill are too big at 740x336.
+- N5: the play hint is dropped at 740x336.
+- #14: empty band in the portrait picker.
+- #21: faint inactive sixes.
+
+Evidence: app/build/deviceqa-final-20261204-005258/.
