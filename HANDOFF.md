@@ -3,7 +3,18 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶ NEWEST (2026-12-04 ~00:10 IST)
+## ▶▶▶ NEWEST (2026-12-04, after the v3b fixes)
+- **Verified and pushed:** `ad1c145`. Engine 87/87; app **146/146 twice**; analysis clean.
+  - Includes all gap-review items (docs/audit/gap-review.md) and device findings 1-22 (docs/audit/device-verify.md).
+  - Device timing (F4) is closed: Hard bot about 0.8-0.9 s per move including the 800 ms delay; decisions ≤140 ms.
+- **Running:** a final device re-verification of the fixed screens (folder `app/build/deviceqa-final-*`). If it finds issues: fix them (UI owner files), re-run both suites, re-verify, then push.
+- **After that:** update CHECKLIST.md (add the "Plan v3" section and tick it), then report to the user.
+- **Friends mode:**
+  - The plan is ready for user review: `docs/PLAN-friends.md` plus `docs/friends/*`.
+  - The user rejected same-room Wi-Fi play and leans towards an **Oracle Always Free VM** (plan §0).
+  - Waiting for the user's OK to start the server steps S1–S3 (local, free) and the final app ID.
+
+## ▶▶ (older) 2026-12-04 ~00:10 IST
 - **Verified and pushed:** commit `2031338` on GitHub. Engine `dart analyze` clean, **87/87**. App `flutter analyze` clean, **95/95**. Includes all the engine, app-logic and UI fix work so far.
 - **Running (read-only):**
   - a gap reviewer checking every audit item (engine F1-14, app-logic F1-18/T1-4, UI U1-34, device) against the code;
