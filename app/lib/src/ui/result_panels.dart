@@ -1,0 +1,172 @@
+import 'package:engine_29/engine_29.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart' hide Card;
+
+import '../game/game_controller.dart';
+import '../persistence/saved_match.dart';
+import 'six_score.dart';
+import 'table_text.dart';
+import 'theme.dart';
+
+class ResultOverlay extends StatelessWidget {
+  const ResultOverlay({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    // Mostly opaque, so the next deal behind it doesn't distract.
+    color: const Color(0xD9000000),
+    alignment: Alignment.center,
+    padding: const EdgeInsets.all(8),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 400),
+      child: Material(
+        color: Royal.velvetDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Royal.trim, width: 2),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: DefaultTextStyle(
+            style: const TextStyle(color: Royal.textSoft, fontSize: 15),
+            child: child,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class HandResultPanel extends ConsumerWidget {
+  const HandResultPanel({super.key, required this.m});
+  final SavedMatch m;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final r = m.state.lastHandResult!;
+    final h = m.humanSeat;
+    final my = Seats.team(h);
+    final lines = <String>[];
+    String title;
+    if (r.thrownIn) {
+      title = 'Everyone passed';
+      lines.add('The cards will be dealt again by the next dealer.');
+    } else {
+      final bidTeam = Seats.team(r.bidder!);
+      final made = r.scoreChange! > 0;
+      title = made == (bidTeam == my)
+          ? 'Your team wins the hand'
+          : 'Opponents win the hand';
+      lines.add(
+        '${seatName(r.bidder!, h)} bid ${r.bid}'
+        '${r.multiplier! > 1 ? ' ×${r.multiplier}' : ''}',
+      );
+      lines.add(trumpResultText(r, h));
+      lines.add(
+        'Points: your team ${r.cardPoints![my]} · '
+        'opponents ${r.cardPoints![1 - my]}',
+      );
+      if (r.pairClaimedBy != null) {
+        lines.add(
+          'Pair shown by ${seatName(r.pairClaimedBy!, h)} → target ${r.target}',
+        );
+      }
+      lines.add(
+        '${teamName(bidTeam, h)} ${made ? 'made' : 'missed'} ${r.target}: '
+        '${r.scoreChange! > 0 ? '+' : ''}${r.scoreChange}',
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Hand ${r.handNumber}',
+          style: const TextStyle(color: Royal.textMuted, fontSize: 12),
+        ),
+        Text(title, style: Royal.title(22)),
+        const SizedBox(height: 10),
+        for (final l in lines)
+          Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: SixScore(
+                score: r.scores[my],
+                label: 'Your team',
+                width: 24,
+              ),
+            ),
+            Flexible(
+              child: SixScore(
+                score: r.scores[1 - my],
+                label: 'Opponents',
+                alignEnd: true,
+                width: 24,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () => ref.read(gameProvider.notifier).acknowledgeHand(),
+          child: const Text('Continue'),
+        ),
+      ],
+    );
+  }
+}
+
+class MatchResultPanel extends ConsumerWidget {
+  const MatchResultPanel({super.key, required this.m});
+  final SavedMatch m;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final my = Seats.team(m.humanSeat);
+    final won = m.state.winnerTeam == my;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Icon(
+          won ? Icons.emoji_events : Icons.sentiment_dissatisfied,
+          size: 56,
+          color: won ? Royal.gold : Royal.textMuted,
+        ),
+        Text(
+          won ? 'You won the match!' : 'You lost the match',
+          textAlign: TextAlign.center,
+          style: Royal.title(24),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: SixScore(score: m.state.scores[my], label: 'Your team'),
+            ),
+            Flexible(
+              child: SixScore(
+                score: m.state.scores[1 - my],
+                label: 'Opponents',
+                alignEnd: true,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () =>
+              ref.read(gameProvider.notifier).newMatch(m.difficulty),
+          child: const Text('Play again'),
+        ),
+        TextButton(onPressed: () => context.go('/'), child: const Text('Home')),
+      ],
+    );
+  }
+}

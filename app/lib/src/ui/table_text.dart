@@ -1,0 +1,116 @@
+import 'package:engine_29/engine_29.dart';
+
+/// Names from the human's point of view (the human always sits South).
+String seatName(int seat, int humanSeat) {
+  if (seat == humanSeat) return 'You';
+  if (seat == Seats.partner(humanSeat)) return 'Partner';
+  return switch (seat) {
+    Seats.east => 'East',
+    Seats.west => 'West',
+    Seats.north => 'North',
+    _ => 'South',
+  };
+}
+
+String teamName(int team, int humanSeat) =>
+    team == Seats.team(humanSeat) ? 'Your team' : 'Opponents';
+
+String suitName(Suit s) => switch (s) {
+  Suit.spades => 'Spades',
+  Suit.hearts => 'Hearts',
+  Suit.diamonds => 'Diamonds',
+  Suit.clubs => 'Clubs',
+};
+
+/// The suit symbol as plain text (U+FE0E stops Android drawing an emoji).
+String suitSym(Suit s) => '${s.symbol}︎';
+
+/// "♥ Hearts".
+String suitLabel(Suit s) => '${suitSym(s)} ${suitName(s)}';
+
+/// "J♥".
+String cardText(Card c) => '${c.rank.code}${suitSym(c.suit)}';
+
+/// "1 card" / "3 cards".
+String cardsText(int n) => n == 1 ? '1 card' : '$n cards';
+
+String trumpLabel(TrumpChoice c) => switch (c) {
+  TrumpChoice.spades => 'Spades',
+  TrumpChoice.hearts => 'Hearts',
+  TrumpChoice.diamonds => 'Diamonds',
+  TrumpChoice.clubs => 'Clubs',
+  TrumpChoice.joker => 'Joker',
+  TrumpChoice.seventhCard => '7th card',
+};
+
+/// The trump as this seat knows it ("♥ Hearts", "No trump", "7th card"),
+/// or null if this seat does not know it.
+String? knownTrumpText(SeatView v) {
+  final c = v.trumpChoice;
+  if (c == null) return null;
+  if (c == TrumpChoice.joker) return v.trumpRevealed ? 'No trump' : 'Joker';
+  final s = v.trumpSuit;
+  return s == null ? '7th card' : suitLabel(s);
+}
+
+String contractText(SeatView v, int human) {
+  if (v.bidder == null) {
+    return v.highBid == null
+        ? 'Bidding'
+        : 'High bid ${v.highBid} · ${seatName(v.highBidder!, human)}';
+  }
+  final target = targetFor(
+    bid: v.bid!,
+    bidder: v.bidder!,
+    pairClaimedBy: v.pairClaimedBy,
+  );
+  final who = v.bidder == human
+      ? 'You bid'
+      : '${seatName(v.bidder!, human)} bid';
+  return '$who ${v.bid}'
+      '${v.multiplier > 1 ? ' ×${v.multiplier}' : ''}'
+      '${target != v.bid ? ' → $target' : ''}';
+}
+
+/// The centred banner shown when trump is revealed.
+String revealBannerText(SeatView v, int human) {
+  final who = seatName(v.revealedBy ?? v.bidder!, human);
+  if (v.trumpChoice == TrumpChoice.joker) {
+    return '$who revealed: JOKER · no trump';
+  }
+  final s = v.trumpSuit;
+  if (s == null) return '$who revealed trump';
+  final card = v.revealedTrumpCard;
+  if (v.revealForced && card != null) {
+    return '$who played the 7th card: ${cardText(card)} · '
+        '${suitName(s)} is trump';
+  }
+  return '$who revealed trump: ${suitLabel(s)}';
+}
+
+/// "by West · trick 3" (or the forced 7th-card variant).
+String revealedByText(SeatView v, int human) {
+  if (v.revealedBy == null) return '';
+  final who = seatName(v.revealedBy!, human);
+  final trick = v.revealTrick == null ? '' : ' · trick ${v.revealTrick}';
+  if (v.revealForced) return '7th card played by $who$trick';
+  return 'by ${who == 'You' ? 'you' : who}$trick';
+}
+
+/// The trump line of the hand result panel.
+String trumpResultText(HandResult r, int human) {
+  final choice = r.trumpChoice!;
+  final String what;
+  if (choice == TrumpChoice.joker) {
+    what = 'Joker · no trump';
+  } else if (r.trumpSuit != null) {
+    what =
+        'Trump ${suitLabel(r.trumpSuit!)}'
+        '${choice == TrumpChoice.seventhCard ? ' (7th card)' : ''}';
+  } else {
+    what = 'Trump: ${trumpLabel(choice)}';
+  }
+  if (!r.trumpRevealed) return '$what · never revealed';
+  if (r.revealedBy == null) return '$what · revealed';
+  return '$what · revealed by ${seatName(r.revealedBy!, human)}';
+}

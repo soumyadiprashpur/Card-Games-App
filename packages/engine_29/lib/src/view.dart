@@ -1,0 +1,194 @@
+import 'card.dart';
+import 'state.dart';
+
+/// Everything one seat is allowed to know. Bots receive only this, and in
+/// online play this (plus legal actions and the version) is all a client
+/// ever receives.
+///
+/// Hidden from this seat: other seats' hand cards, the deck, the match seed,
+/// and (unless this seat is the bidder) the trump choice, trump suit and
+/// face-down card before the reveal. The auction's holder/challenger are
+/// public. Public: played cards, bids, doubling, scores, and the
+/// trump card once revealed — even while it is still in the bidder's hand.
+class SeatView {
+  SeatView._({
+    required this.seat,
+    required this.stateVersion,
+    required this.phase,
+    required this.handNumber,
+    required this.dealer,
+    required this.turn,
+    required this.scores,
+    required this.myHand,
+    required this.handCounts,
+    required this.auction,
+    required this.passed,
+    required this.highBid,
+    required this.highBidder,
+    required this.auctionHolder,
+    required this.auctionChallenger,
+    required this.bidder,
+    required this.bid,
+    required this.trumpChoice,
+    required this.hasFaceDownCard,
+    required this.myFaceDownCard,
+    required this.trumpSuit,
+    required this.trumpRevealed,
+    required this.revealedTrumpCard,
+    required this.revealedBy,
+    required this.revealTrick,
+    required this.revealForced,
+    required this.multiplier,
+    required this.doubledBy,
+    required this.redoubledBy,
+    required this.trickNumber,
+    required this.currentTrick,
+    required this.completedTricks,
+    required this.cardPoints,
+    required this.mustPlayTrump,
+    required this.pairClaimedBy,
+    required this.lastHandResult,
+    required this.winnerTeam,
+  });
+
+  factory SeatView.of(MatchState s, int seat) {
+    final isBidder = seat == s.bidder;
+    return SeatView._(
+      seat: seat,
+      stateVersion: s.stateVersion,
+      phase: s.phase,
+      handNumber: s.handNumber,
+      dealer: s.dealer,
+      turn: s.turn,
+      scores: s.scores,
+      myHand: s.hands[seat],
+      handCounts: List.unmodifiable([for (final h in s.hands) h.length]),
+      auction: s.auction,
+      passed: s.passed,
+      highBid: s.highBid,
+      highBidder: s.highBidder,
+      auctionHolder: s.auctionHolder,
+      auctionChallenger: s.auctionChallenger,
+      bidder: s.bidder,
+      bid: s.bid,
+      trumpChoice: (isBidder || s.trumpRevealed) ? s.trumpChoice : null,
+      hasFaceDownCard: s.faceDown != null,
+      myFaceDownCard: isBidder ? s.faceDown : null,
+      trumpSuit: (isBidder || s.trumpRevealed) ? s.trumpSuit : null,
+      trumpRevealed: s.trumpRevealed,
+      revealedTrumpCard: s.revealedTrumpCard,
+      // Public: these are only set once trump has been revealed.
+      revealedBy: s.revealedBy,
+      revealTrick: s.revealTrick,
+      revealForced: s.revealForced,
+      multiplier: s.multiplier,
+      doubledBy: s.doubledBy,
+      redoubledBy: s.redoubledBy,
+      trickNumber: s.trickNumber,
+      currentTrick: s.currentTrick,
+      completedTricks: s.completedTricks,
+      cardPoints: s.cardPoints,
+      mustPlayTrump: s.turn == seat && s.mustPlayTrump,
+      pairClaimedBy: s.pairClaimedBy,
+      lastHandResult: s.lastHandResult,
+      winnerTeam: s.winnerTeam,
+    );
+  }
+
+  final int seat;
+  final int stateVersion;
+  final Phase phase;
+  final int handNumber;
+  final int dealer;
+  final int? turn;
+  final List<int> scores;
+  final List<Card> myHand;
+
+  /// Cards held by each seat (not counting the face-down card).
+  final List<int> handCounts;
+  final List<AuctionCall> auction;
+  final List<bool> passed;
+  final int? highBid;
+  final int? highBidder;
+
+  /// The two players currently duelling in the auction (public).
+  final int? auctionHolder;
+  final int? auctionChallenger;
+  final int? bidder;
+  final int? bid;
+
+  /// The bidder's choice: known only to the bidder until trump is revealed.
+  final TrumpChoice? trumpChoice;
+
+  /// With 7th card, everyone knows the bidder has a face-down card; only the bidder knows
+  /// which card it is ([myFaceDownCard]).
+  final bool hasFaceDownCard;
+  final Card? myFaceDownCard;
+
+  /// Known only to the bidder until trump is revealed.
+  final Suit? trumpSuit;
+  final bool trumpRevealed;
+  final Card? revealedTrumpCard;
+
+  /// Seat that revealed trump (null until revealed). Public.
+  final int? revealedBy;
+
+  /// Trick (1-based) in which trump was revealed (null until revealed).
+  final int? revealTrick;
+
+  /// True when the reveal was the bidder's forced 7th-card play.
+  final bool revealForced;
+  final int multiplier;
+  final int? doubledBy;
+  final int? redoubledBy;
+  final int trickNumber;
+  final List<PlayedCard> currentTrick;
+  final List<CompletedTrick> completedTricks;
+  final List<int> cardPoints;
+
+  /// True if this seat is on turn and must play a trump if it holds one.
+  final bool mustPlayTrump;
+  final int? pairClaimedBy;
+  final HandResult? lastHandResult;
+  final int? winnerTeam;
+
+  Map<String, Object?> toJson() => {
+        'seat': seat,
+        'stateVersion': stateVersion,
+        'phase': phase.name,
+        'handNumber': handNumber,
+        'dealer': dealer,
+        'turn': turn,
+        'scores': scores,
+        'myHand': [for (final c in myHand) c.code],
+        'handCounts': handCounts,
+        'auction': [for (final a in auction) a.toJson()],
+        'passed': passed,
+        'highBid': highBid,
+        'highBidder': highBidder,
+        'auctionHolder': auctionHolder,
+        'auctionChallenger': auctionChallenger,
+        'bidder': bidder,
+        'bid': bid,
+        'trumpChoice': trumpChoice?.name,
+        'hasFaceDownCard': hasFaceDownCard,
+        'myFaceDownCard': myFaceDownCard?.code,
+        'trumpSuit': trumpSuit?.code,
+        'trumpRevealed': trumpRevealed,
+        'revealedTrumpCard': revealedTrumpCard?.code,
+        'revealedBy': revealedBy,
+        'revealTrick': revealTrick,
+        'revealForced': revealForced,
+        'multiplier': multiplier,
+        'doubledBy': doubledBy,
+        'redoubledBy': redoubledBy,
+        'trickNumber': trickNumber,
+        'currentTrick': [for (final p in currentTrick) p.toJson()],
+        'completedTricks': [for (final t in completedTricks) t.toJson()],
+        'cardPoints': cardPoints,
+        'mustPlayTrump': mustPlayTrump,
+        'pairClaimedBy': pairClaimedBy,
+        'lastHandResult': lastHandResult?.toJson(),
+        'winnerTeam': winnerTeam,
+      };
+}

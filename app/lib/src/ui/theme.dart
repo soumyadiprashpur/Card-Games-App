@@ -1,0 +1,102 @@
+import 'package:material_ui/material_ui.dart';
+
+/// "Royal maroon & gold" palette (approved mockup, 2026-12-03).
+abstract final class Royal {
+  static const velvet = Color(0xFF5A0F1E); // table
+  static const velvetDark = Color(0xFF3A0812); // bars
+  static const velvetMid = Color(0xFF4A0C18);
+  static const gold = Color(0xFFE9C46A); // highlights, primary buttons
+  static const trim = Color(0xFFB8893A); // borders
+  static const cream = Color(0xFFF6E7C8); // secondary buttons
+  static const textMuted = Color(0xFFE2C9A0);
+  static const textSoft = Color(0xFFF0DDB8);
+  static const ivory = Color(0xFFFFF8E7); // card faces
+  static const cardRed = Color(0xFFC62828);
+  static const cardBlack = Color(0xFF1B1B1B);
+  static const plum = Color(0xFF2A1430); // Joker tile
+  static const brown = Color(0xFF3A2410); // 7th-card tile
+
+  /// Titles use the device's serif face (works offline; no font download).
+  static const titleFamily = 'serif';
+
+  static TextStyle title(double size) => TextStyle(
+    fontFamily: titleFamily,
+    fontWeight: FontWeight.w800,
+    fontSize: size,
+    color: gold,
+  );
+
+  static ThemeData theme() {
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: velvet,
+          brightness: Brightness.dark,
+        ).copyWith(
+          primary: gold,
+          onPrimary: velvetDark,
+          secondary: cream,
+          onSecondary: velvetMid,
+          surface: velvetDark,
+          onSurface: Colors.white,
+        );
+    return ThemeData(
+      colorScheme: scheme,
+      scaffoldBackgroundColor: velvet,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: velvetDark,
+        foregroundColor: gold,
+        titleTextStyle: TextStyle(
+          fontFamily: titleFamily,
+          fontWeight: FontWeight.w800,
+          fontSize: 20,
+          color: gold,
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: gold,
+          foregroundColor: velvetDark,
+          minimumSize: const Size(48, 44),
+          textStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          minimumSize: const Size(48, 44),
+          side: const BorderSide(color: trim, width: 2),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: gold),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: velvetDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: trim, width: 2),
+        ),
+        titleTextStyle: const TextStyle(
+          fontFamily: titleFamily,
+          fontWeight: FontWeight.w800,
+          fontSize: 22,
+          color: gold,
+        ),
+      ),
+    );
+  }
+}
+
+/// Gold-trimmed bar used at the top/bottom of the table.
+BoxDecoration royalBar({bool top = true}) => BoxDecoration(
+  color: Royal.velvetDark,
+  border: top
+      ? const Border(bottom: BorderSide(color: Royal.trim, width: 2))
+      : const Border(top: BorderSide(color: Royal.trim, width: 2)),
+);

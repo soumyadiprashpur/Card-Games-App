@@ -1,0 +1,232 @@
+import 'package:engine_29/engine_29.dart';
+import 'package:material_ui/material_ui.dart' hide Card;
+
+import 'table_ctx.dart';
+import 'table_text.dart';
+import 'theme.dart';
+
+/// What [seat] last said in the auction: "17", "HOLD 17" or "PASS".
+String? lastCallText(SeatView v, int seat) {
+  int? high;
+  String? text;
+  for (final a in v.auction) {
+    if (a.isPass) {
+      if (a.seat == seat) text = 'PASS';
+      continue;
+    }
+    final hold = high != null && a.bid == high;
+    if (a.seat == seat) text = hold ? 'HOLD ${a.bid}' : '${a.bid}';
+    high = a.bid;
+  }
+  return text;
+}
+
+/// A large auction bubble ("17", "HOLD 17", "PASS").
+class BidBubble extends StatelessWidget {
+  const BidBubble({super.key, required this.text, this.big = true});
+  final String text;
+  final bool big;
+
+  @override
+  Widget build(BuildContext context) {
+    final pass = text == 'PASS';
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: big ? 12 : 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: pass ? const Color(0x66000000) : Royal.cream,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pass ? Royal.textMuted : Royal.gold),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: pass ? Royal.textMuted : Royal.velvetDark,
+          fontWeight: FontWeight.w900,
+          fontSize: big ? 18 : 15,
+        ),
+      ),
+    );
+  }
+}
+
+/// A player's seat: avatar with a gold ring (glowing on turn), name tag,
+/// dealer chip, bidder badge, card count and auction bubble.
+class SeatPlate extends StatelessWidget {
+  const SeatPlate({
+    super.key,
+    required this.seat,
+    required this.ctx,
+    this.compact = false,
+  });
+
+  final int seat;
+  final TableCtx ctx;
+
+  /// Avatar beside the name (landscape).
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = ctx.view;
+    final onTurn = ctx.activeSeat == seat;
+    final name = ctx.name(seat);
+    final passed = v.phase == Phase.auction && v.passed[seat];
+    final size = compact ? 34.0 : 42.0;
+
+    final avatar = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Royal.velvetMid,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: onTurn ? Royal.gold : Royal.trim,
+              width: onTurn ? 3 : 1.5,
+            ),
+            boxShadow: onTurn
+                ? const [
+                    BoxShadow(
+                      color: Color(0xAAE9C46A),
+                      blurRadius: 12,
+                      spreadRadius: 3,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            name.substring(0, 1),
+            style: TextStyle(
+              fontFamily: Royal.titleFamily,
+              color: Royal.gold,
+              fontWeight: FontWeight.w900,
+              fontSize: size * 0.48,
+            ),
+          ),
+        ),
+        if (v.dealer == seat)
+          Positioned(
+            right: -4,
+            bottom: -2,
+            child: Tooltip(
+              message: 'Dealer',
+              child: Container(
+                width: 18,
+                height: 18,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: Royal.cream,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Royal.velvetDark),
+                ),
+                child: const Text(
+                  'D',
+                  style: TextStyle(
+                    color: Royal.velvetDark,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
+    final tag = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+      decoration: BoxDecoration(
+        color: onTurn ? Royal.gold : const Color(0x80000000),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        name,
+        maxLines: 1,
+        style: TextStyle(
+          color: onTurn ? Royal.velvetDark : Colors.white,
+          fontWeight: FontWeight.w800,
+          fontSize: 14,
+        ),
+      ),
+    );
+
+    final count = v.phase == Phase.auction && v.handCounts[seat] == 0
+        ? null
+        : Text(
+            cardsText(v.handCounts[seat]) +
+                (v.bidder == seat && v.hasFaceDownCard ? ' + 7th' : ''),
+            style: const TextStyle(color: Royal.textMuted, fontSize: 12),
+          );
+
+    Widget? extra;
+    if (v.phase == Phase.auction) {
+      final call = lastCallText(v, seat);
+      if (call != null) extra = BidBubble(text: call, big: !compact);
+    } else if (v.bidder == seat && v.bid != null) {
+      extra = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: Royal.gold,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.gavel, size: 13, color: Royal.velvetDark),
+            const SizedBox(width: 2),
+            Text(
+              'BID ${v.bid}',
+              style: const TextStyle(
+                color: Royal.velvetDark,
+                fontWeight: FontWeight.w900,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final Widget body;
+    if (compact) {
+      body = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          avatar,
+          const SizedBox(width: 6),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              tag,
+              ?count,
+              if (extra != null)
+                Padding(padding: const EdgeInsets.only(top: 1), child: extra),
+            ],
+          ),
+        ],
+      );
+    } else {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          avatar,
+          const SizedBox(height: 3),
+          tag,
+          ?count,
+          if (extra != null)
+            Padding(padding: const EdgeInsets.only(top: 2), child: extra),
+        ],
+      );
+    }
+    return Semantics(
+      label: '$name${onTurn ? ', on turn' : ''}',
+      child: Opacity(opacity: passed ? 0.5 : 1, child: body),
+    );
+  }
+}
