@@ -2,6 +2,24 @@
 
 **Status: draft for your review (2026-12-04). Nothing is built yet.**
 
+> **User direction (2026-12-04):** no same-room Wi-Fi version. Hosting is leaning towards an **Oracle Cloud Always Free VM** instead of Google Cloud Run (not final yet). See §0. Where this file or the detail docs mention Cloud Run, Firestore or leases, §0 overrides them.
+
+## 0. Oracle variant (current preferred hosting)
+| Topic | Oracle plan |
+|---|---|
+| Machine | One Oracle **Always Free** VM (ARM Ampere A1, up to 4 OCPU / 24 GB free; Ubuntu). Always on. Cost **$0**. |
+| Server | The same Dart server (`server/`), compiled AOT, run with Docker or systemd so it restarts on a crash or reboot. |
+| Room state | In memory, with **every accepted move written first to SQLite on the VM disk** (one instance, so no Firestore and no leases). Nightly backup of the SQLite file to Oracle Object Storage (free tier). |
+| Sign-in | Firebase Anonymous Auth on the **free Spark plan** (no billing), or server-issued guest tokens. Decide at step D1. |
+| Secure connection | `wss://` required by Android. A free domain (e.g. DuckDNS) plus Let's Encrypt certificates via **Caddy** (automatic renewal) in front of the server. |
+| Store abstraction | server.md's `STORE=memory/firestore` becomes `STORE=memory/sqlite`. Protocol, rooms, timers, bots and security are unchanged. |
+| Things to check at setup | Card verification at sign-up; "out of host capacity" for free ARM machines in busy regions (retry, or another region such as Hyderabad); the reclamation policy for idle Always Free instances (upgrading to pay-as-you-go keeps it free within limits and avoids reclamation; verify current terms); firewall/security-list ports 80 and 443. |
+| Ops | Scripts for deploy (build ARM binary → copy → restart), logs, health check, automatic security updates. |
+| What you do | Create the Oracle account (card verification), create the VM (I give exact clicks) and send me its IP/SSH access, and create a free DuckDNS name. I do the rest over SSH. |
+
+The build order (§6) is unchanged for S1–S3 and A1–A4. S4 becomes "SQLite store plus restart-resume test". D1 becomes "Deploy to the Oracle VM with Caddy + wss".
+Same-room Wi-Fi play (§7b row 1) is **dropped** at the user's request.
+
 Details are in three parts, written by three planning agents:
 - [friends/server.md](friends/server.md): the game server, rooms, message format, reconnects, bots, security, tests.
 - [friends/app.md](friends/app.md): screens, lobby, invites, the online table, app architecture, tests.
