@@ -17,7 +17,7 @@ class TrickArea extends StatefulWidget {
     required this.exitOf,
     required this.cardWidth,
     this.trumpSuit,
-    this.nameOf,
+    this.wonText,
   });
 
   final List<PlayedCard> currentTrick;
@@ -33,8 +33,8 @@ class TrickArea extends StatefulWidget {
   /// Trump suit as the viewer knows it (marks trump cards), if any.
   final Suit? trumpSuit;
 
-  /// Seat names for the "Won by East · 3 pts" label during the hold.
-  final String Function(int seat)? nameOf;
+  /// The "East won · 3 pts" label shown during the hold.
+  final String Function(CompletedTrick trick)? wonText;
 
   @override
   State<TrickArea> createState() => _TrickAreaState();
@@ -119,7 +119,7 @@ class _TrickAreaState extends State<TrickArea>
         final v = Curves.easeIn.transform(
           (elapsed / trickSlideDuration.inMicroseconds).clamp(0.0, 1.0),
         );
-        final name = widget.nameOf;
+        final won = widget.wonText;
         return Stack(
           clipBehavior: Clip.none, // cards fly out towards the winner's seat
           children: [
@@ -138,14 +138,10 @@ class _TrickAreaState extends State<TrickArea>
                   ),
                 ),
               ),
-            if (elapsed < 0 && name != null)
+            if (elapsed < 0 && won != null)
               Align(
                 alignment: Alignment.center,
-                child: _WonLabel(
-                  text:
-                      '${name(t.winner)} won'
-                      ' · ${t.points} ${t.points == 1 ? 'pt' : 'pts'}',
-                ),
+                child: _WonLabel(text: won(t)),
               ),
           ],
         );

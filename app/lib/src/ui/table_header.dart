@@ -76,14 +76,38 @@ class _ContractText extends StatelessWidget {
   );
 }
 
-class _HandLine extends StatelessWidget {
-  const _HandLine({required this.ctx});
+/// "Match point · your team", or nothing.
+class _MatchPointLine extends StatelessWidget {
+  const _MatchPointLine({required this.ctx});
   final TableCtx ctx;
 
   @override
   Widget build(BuildContext context) {
+    final warn = matchPointText(ctx.view, ctx.human);
+    if (warn == null) return const SizedBox.shrink();
+    return Text(
+      warn,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: Royal.gold,
+        fontWeight: FontWeight.w900,
+        fontSize: 12,
+      ),
+    );
+  }
+}
+
+/// "Hand 3 · Easy bots", optionally with the match-point warning below.
+class _HandLine extends StatelessWidget {
+  const _HandLine({required this.ctx, this.withWarning = true});
+  final TableCtx ctx;
+  final bool withWarning;
+
+  @override
+  Widget build(BuildContext context) {
     final v = ctx.view;
-    final warn = matchPointText(v, ctx.human);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -98,18 +122,7 @@ class _HandLine extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        if (warn != null)
-          Text(
-            warn,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Royal.gold,
-              fontWeight: FontWeight.w900,
-              fontSize: 12,
-            ),
-          ),
+        if (withWarning) _MatchPointLine(ctx: ctx),
       ],
     );
   }
@@ -139,7 +152,6 @@ class TableHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final v = ctx.view;
     final my = Seats.team(ctx.human);
-    final warn = matchPointText(v, ctx.human);
     return Container(
       decoration: royalBar(),
       padding: const EdgeInsets.only(bottom: 4),
@@ -156,17 +168,7 @@ class TableHeader extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _ContractText(ctx: ctx),
-                    Text(
-                      'Hand ${v.handNumber} · ${ctx.m.difficulty.label} bots',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Royal.textSoft,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                    _HandLine(ctx: ctx, withWarning: false),
                   ],
                 ),
               ),
@@ -183,30 +185,25 @@ class TableHeader extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: [
-                SixScore(score: v.scores[my], label: 'Us', width: 18),
+                SixScore(
+                  score: v.scores[my],
+                  label: 'Score',
+                  team: 'Us',
+                  width: 18,
+                ),
                 Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TrumpChip(view: v),
-                      if (warn != null)
-                        Text(
-                          warn,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Royal.gold,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 12,
-                          ),
-                        ),
+                      _MatchPointLine(ctx: ctx),
                     ],
                   ),
                 ),
                 SixScore(
                   score: v.scores[1 - my],
-                  label: 'Them',
+                  label: 'Score',
+                  team: 'Them',
                   alignEnd: true,
                   width: 18,
                 ),
@@ -235,7 +232,7 @@ class TableScoreBar extends StatelessWidget {
       child: Row(
         children: [
           _homeButton(context),
-          SixScore(score: v.scores[my], label: 'Us', width: 16),
+          SixScore(score: v.scores[my], label: 'Score', team: 'Us', width: 16),
           const SizedBox(width: 10),
           _TeamPoints(
             label: compact ? 'US' : 'YOUR TEAM',
@@ -254,7 +251,7 @@ class TableScoreBar extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: compact ? 112 : 130),
+            constraints: BoxConstraints(maxWidth: compact ? 136 : 150),
             child: _HandLine(ctx: ctx),
           ),
           const SizedBox(width: 8),
@@ -266,7 +263,8 @@ class TableScoreBar extends StatelessWidget {
           const SizedBox(width: 10),
           SixScore(
             score: v.scores[1 - my],
-            label: 'Them',
+            label: 'Score',
+            team: 'Them',
             alignEnd: true,
             width: 16,
           ),

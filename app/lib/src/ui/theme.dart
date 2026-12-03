@@ -17,6 +17,12 @@ abstract final class Royal {
   static const brown = Color(0xFF3A2410); // 7th-card tile
   static const cardBorder = Color(0xFFCDBF9F); // card-face edge
   static const goldGlow = Color(0x99E9C46A); // glow around highlights
+  static const goldGlowStrong = Color(0xAAE9C46A); // seat on turn
+  static const goldLine = Color(0x59E9C46A); // faint gold box edge
+  static const goldLineStrong = Color(0x80E9C46A); // gold box edge
+  static const creamFaint = Color(0x33F6E7C8); // disabled cream button
+  static const inkSoft = Color(0xFF6B4A2A); // secondary text on ivory
+  static const feltShade = Color(0x40000000); // info boxes on the felt
   static const feltLight = Color(0xFF6E1626); // centre of the felt
 
   /// Titles use the device's serif face (works offline; no font download).

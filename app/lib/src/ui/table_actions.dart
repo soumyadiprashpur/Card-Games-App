@@ -23,7 +23,11 @@ String turnPrompt(TableCtx ctx, {bool compact = false}) {
       return 'Choose trump above: only you will know it';
     case Phase.doubleOpp:
     case Phase.doubleBidTeam:
-      return 'Decide on the table above';
+      if (!compact) return 'Decide on the table above';
+      // Landscape asks in the side rail, with the buttons below.
+      return v.phase == Phase.doubleBidTeam
+          ? '${ctx.name(v.doubledBy!)} doubled your bid. Redouble?'
+          : '${ctx.name(v.bidder!)} bid ${v.bid}. Double it?';
     case Phase.matchEnd:
       return '';
     case Phase.play:
@@ -94,7 +98,11 @@ class StatusLine extends StatelessWidget {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Royal.textMuted, fontSize: 13),
+            style: const TextStyle(
+              color: Royal.textMuted,
+              fontSize: 13,
+              height: 1.15,
+            ),
           )
         : null;
     const promptStyle = TextStyle(
@@ -369,7 +377,7 @@ class PlayButtonColumn extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (middle != null) ...[middle, const SizedBox(height: 6)],
+        if (middle != null) ...[middle, const SizedBox(height: 4)],
         Row(
           children: [
             Expanded(

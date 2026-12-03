@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 import '../game/game_controller.dart';
 import '../persistence/saved_match.dart';
 import 'six_score.dart';
+import 'suit_text.dart';
 import 'table_text.dart';
 import 'theme.dart';
 
@@ -90,7 +91,7 @@ class HandResultPanel extends ConsumerWidget {
         if (!r.thrownIn)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
+            child: SuitText(
               trumpResultText(r, h, m.log),
               style: const TextStyle(
                 color: Royal.gold,

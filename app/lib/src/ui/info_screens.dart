@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../game/providers.dart';
 import '../persistence/local_store.dart';
+import 'theme.dart';
 
 class RulesScreen extends StatelessWidget {
   const RulesScreen({super.key});
@@ -61,16 +62,22 @@ class RulesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('How to play 29')),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        for (final (title, body) in _sections) ...[
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(body),
-          const SizedBox(height: 16),
-        ],
-      ],
+    // Lines stay a readable length on a wide (landscape) screen.
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            for (final (title, body) in _sections) ...[
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(body),
+              const SizedBox(height: 16),
+            ],
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -150,6 +157,14 @@ class SettingsScreen extends ConsumerWidget {
           Text('Bot speed', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           SegmentedButton<BotSpeed>(
+            // The chosen speed: gold with dark text, clearly selected.
+            style: SegmentedButton.styleFrom(
+              selectedBackgroundColor: Royal.gold,
+              selectedForegroundColor: Royal.velvetDark,
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Royal.trim, width: 1.5),
+              textStyle: const TextStyle(fontWeight: FontWeight.w800),
+            ),
             segments: [
               for (final s in BotSpeed.values)
                 ButtonSegment(value: s, label: Text(s.label)),

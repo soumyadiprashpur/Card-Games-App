@@ -56,7 +56,10 @@ class SavedMatch {
   final Difficulty difficulty;
   final int humanSeat;
 
-  /// Legacy marker set at match end. Durable stats recovery uses [statsKey].
+  /// Legacy marker, set once the match has ended. It is write-only: no app
+  /// logic reads it (durable stats recovery uses [statsKey]). It is kept
+  /// because format-2 saves require the `statsRecorded` key, so older app
+  /// versions can still load saves written by this one.
   final bool statsRecorded;
 
   /// Unique id given when the match was started (`null` in older saves).

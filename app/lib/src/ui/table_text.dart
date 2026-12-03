@@ -46,6 +46,11 @@ String rankName(Rank r) => switch (r) {
 /// "Jack of Hearts" (for screen readers).
 String cardSpoken(Card c) => '${rankName(c.rank)} of ${suitName(c.suit)}';
 
+/// "East won · 3 pts" / "You won · 1 pt": one wording for a won trick, on
+/// the felt and in the Last trick dialog.
+String trickWonText(int winner, int points, int human) =>
+    '${seatName(winner, human)} won · $points ${points == 1 ? 'pt' : 'pts'}';
+
 /// "1 card" / "3 cards".
 String cardsText(int n) => n == 1 ? '1 card' : '$n cards';
 
@@ -107,7 +112,10 @@ String revealBannerText(SeatView v, int human) {
 String revealedByText(SeatView v, int human) {
   if (v.revealedBy == null) return '';
   final who = seatRef(v.revealedBy!, human);
-  final trick = v.revealTrick == null ? '' : ' · trick ${v.revealTrick}';
+  // No-break spaces keep "trick 3" together if the caption wraps.
+  final trick = v.revealTrick == null
+      ? ''
+      : ' ·\u00A0trick\u00A0${v.revealTrick}';
   if (v.revealForced) return 'played by $who$trick';
   return 'by $who$trick';
 }

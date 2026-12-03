@@ -15,41 +15,6 @@ ProviderContainer makeContainer(
   SavedMatch? initial,
 }) => ProviderContainer(overrides: testOverrides(store, initial: initial));
 
-/// Waits until the controller is idle: the bot loop has stopped (human turn,
-/// hand result, end or error) and nothing is being saved.
-Future<void> settle(ProviderContainer c) async {
-  final ctrl = c.read(gameProvider.notifier);
-  for (var i = 0; i < 10000; i++) {
-    await ctrl.idle;
-    // Let any follow-up work (a re-pump, the start-up microtask) begin.
-    await Future<void>.delayed(Duration.zero);
-    if (ctrl.isIdle) return;
-  }
-  fail('the controller never became idle');
-}
-
-/// The human (S) plays like a Medium bot, acknowledging every hand result.
-Future<void> playWholeMatch(ProviderContainer c) async {
-  final ctrl = c.read(gameProvider.notifier);
-  for (var guard = 0; guard < 5000; guard++) {
-    await settle(c);
-    final m = c.read(gameProvider).match!;
-    if (m.awaitingHandAck) {
-      await ctrl.acknowledgeHand();
-      continue;
-    }
-    if (m.state.phase == Phase.matchEnd) return;
-    expect(
-      m.state.turn,
-      m.humanSeat,
-      reason: 'bots stop only on the human turn',
-    );
-    final move = botAction(m.state, const MediumBot()).move;
-    expect(await ctrl.play(move), isNull);
-  }
-  fail('match did not finish');
-}
-
 void main() {
   test(
     'new match: bots play until the human must act; every move is saved',

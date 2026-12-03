@@ -22,7 +22,8 @@ class SixCard extends StatelessWidget {
     final suit = red ? Suit.hearts : Suit.spades;
     final active = shown > 0;
     return Opacity(
-      opacity: active ? 1 : 0.35,
+      // Unused sixes stay readable (audit device 21).
+      opacity: active ? 1 : 0.55,
       child: Container(
         width: width,
         height: width * 1.42,
@@ -70,10 +71,14 @@ class SixScore extends StatelessWidget {
     required this.label,
     this.alignEnd = false,
     this.width = 32,
+    this.team,
   });
 
   final int score;
   final String label;
+
+  /// The team, for screen readers, when [label] doesn't name it.
+  final String? team;
   final bool alignEnd;
   final double width;
 
@@ -111,7 +116,7 @@ class SixScore extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: '$label score $score',
+      label: '${team ?? label} score $score',
       excludeSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,

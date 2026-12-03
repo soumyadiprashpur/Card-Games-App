@@ -74,6 +74,8 @@ class SeatPlate extends StatelessWidget {
     final size = compact ? 34.0 : 42.0;
     final showCount = !(v.phase == Phase.auction && v.handCounts[seat] == 0);
 
+    // Room on the left for the card-count badge so it never sits off the
+    // edge of the felt (the felt's padding covers its top).
     final avatar = Stack(
       clipBehavior: Clip.none,
       children: [
@@ -91,7 +93,7 @@ class SeatPlate extends StatelessWidget {
             boxShadow: onTurn
                 ? const [
                     BoxShadow(
-                      color: Color(0xAAE9C46A),
+                      color: Royal.goldGlowStrong,
                       blurRadius: 12,
                       spreadRadius: 3,
                     ),
@@ -171,6 +173,12 @@ class SeatPlate extends StatelessWidget {
       ],
     );
 
+    final paddedAvatar = Padding(
+      // Symmetric when stacked, so the avatar stays centred over the name.
+      padding: EdgeInsets.only(left: 12, right: compact ? 0 : 12),
+      child: avatar,
+    );
+
     final tag = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       decoration: BoxDecoration(
@@ -227,7 +235,7 @@ class SeatPlate extends StatelessWidget {
       body = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          avatar,
+          paddedAvatar,
           const SizedBox(width: 6),
           Flexible(
             child: Column(
@@ -246,7 +254,7 @@ class SeatPlate extends StatelessWidget {
       body = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          avatar,
+          paddedAvatar,
           const SizedBox(height: 3),
           tag,
           if (extra != null)

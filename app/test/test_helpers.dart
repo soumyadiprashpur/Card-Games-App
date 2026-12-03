@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/app.dart';
+import 'package:twentynine/src/game/game_controller.dart';
 import 'package:twentynine/src/game/providers.dart';
 import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/persistence/saved_match.dart';
@@ -22,10 +23,11 @@ List<Override> testOverrides(
   BotThinker thinker = fastThinker,
   Duration trickPause = Duration.zero,
   Duration revealPause = Duration.zero,
+  Duration botDelay = Duration.zero,
 }) => [
   localStoreProvider.overrideWithValue(store),
   initialMatchProvider.overrideWithValue(initial),
-  botDelayProvider.overrideWithValue(Duration.zero),
+  botDelayProvider.overrideWithValue(botDelay),
   trickPauseProvider.overrideWithValue(trickPause),
   revealPauseProvider.overrideWithValue(revealPause),
   botThinkerProvider.overrideWithValue(thinker),
@@ -84,3 +86,58 @@ MatchState step(MatchState s, [Bot bot = const EasyBot()]) =>
 
 ProviderContainer containerOf(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+
+/// Waits until the controller is idle: the bot loop has stopped (human turn,
+/// hand result, end or error) and nothing is being saved.
+Future<void> settle(ProviderContainer c) async {
+  final ctrl = c.read(gameProvider.notifier);
+  for (var i = 0; i < 10000; i++) {
+    await ctrl.idle;
+    // Let any follow-up work (a re-pump, the start-up microtask) begin.
+    await Future<void>.delayed(Duration.zero);
+    if (ctrl.isIdle) return;
+  }
+  fail('the controller never became idle');
+}
+
+/// The human (S) plays like a Medium bot, acknowledging every hand result.
+Future<void> playWholeMatch(ProviderContainer c) async {
+  final ctrl = c.read(gameProvider.notifier);
+  for (var guard = 0; guard < 5000; guard++) {
+    await settle(c);
+    final m = c.read(gameProvider).match!;
+    if (m.awaitingHandAck) {
+      await ctrl.acknowledgeHand();
+      continue;
+    }
+    if (m.state.phase == Phase.matchEnd) return;
+    expect(
+      m.state.turn,
+      m.humanSeat,
+      reason: 'bots stop only on the human turn',
+    );
+    final move = botAction(m.state, const MediumBot()).move;
+    expect(await ctrl.play(move), isNull);
+  }
+  fail('match did not finish');
+}
+
+/// Waits until [done] is true. With [ctrl], it fails as soon as the
+/// controller has gone idle without [done] becoming true (nothing would
+/// change any more), instead of spinning until the attempt limit.
+Future<void> until(bool Function() done, {GameController? ctrl}) async {
+  var idleChecks = 0;
+  for (var i = 0; i < 10000; i++) {
+    if (done()) return;
+    if (ctrl != null && ctrl.isIdle) {
+      // Let start-up work (the first bot loop) begin before giving up.
+      if (++idleChecks > 3) {
+        fail('the controller became idle before the condition was met');
+      }
+    } else {
+      idleChecks = 0;
+    }
+    await Future<void>.delayed(Duration.zero);
+  }
+  fail('condition never became true');
+}

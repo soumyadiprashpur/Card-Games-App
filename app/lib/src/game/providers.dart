@@ -105,16 +105,27 @@ final statsProvider = NotifierProvider<StatsController, LocalStats>(
   StatsController.new,
 );
 
-const trickHoldDuration = Duration(milliseconds: 450);
-const trickSlideDuration = Duration(milliseconds: 400);
+const _trickHoldMs = 450;
+const _trickSlideMs = 400;
 
-/// Time for the trick hold and slide, with room to start the first frame.
-final trickPauseProvider = Provider<Duration>(
-  (ref) =>
-      trickHoldDuration +
-      trickSlideDuration +
-      const Duration(milliseconds: 100),
+/// How long a completed trick stays in the middle before sliding away.
+const trickHoldDuration = Duration(milliseconds: _trickHoldMs);
+
+/// How long the completed trick takes to slide to its winner.
+const trickSlideDuration = Duration(milliseconds: _trickSlideMs);
+
+/// The single source of truth for how long a trick collection lasts: the
+/// hold and the slide, with room to start the first frame. The controller
+/// keeps the table locked (and the next turn or hand result hidden) for this
+/// long after the 4th card. Tests that use the real collection timing should
+/// pass this to `trickPause` rather than a literal.
+const trickCollectionDuration = Duration(
+  milliseconds: _trickHoldMs + _trickSlideMs + 100,
 );
+
+/// The trick collection pause used by the controller (tests override it,
+/// usually with zero).
+final trickPauseProvider = Provider<Duration>((ref) => trickCollectionDuration);
 
 /// Pause before each bot move (overridden with zero in tests).
 final botDelayProvider = Provider<Duration>(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show IOException;
 
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter/foundation.dart';
@@ -63,6 +64,12 @@ class GameController extends Notifier<GameSession> {
   /// or disposal.
   int _pumpToken = 0;
 
+  /// The next bot's move delay, started together with a trick collection so
+  /// the two overlap (the wait is the longer of them, not their sum). Only
+  /// used by the bot loop if the match is still [_earlyDelayFor].
+  Future<void>? _earlyDelay;
+  SavedMatch? _earlyDelayFor;
+
   /// Bots wait while the app is in the background or the table isn't shown.
   bool _paused = false;
 
@@ -120,7 +127,7 @@ class GameController extends Notifier<GameSession> {
       state = GameSession(match: state.match, busy: true);
       final previous = state.match;
       if (previous != null && !await _recordStats(previous)) {
-        throw StateError('Could not save the previous match statistics');
+        throw const _WriteFailed('the previous match statistics');
       }
       if (!ref.mounted) return;
       final matchSeed =
@@ -193,7 +200,7 @@ class GameController extends Notifier<GameSession> {
         _fail(
           m,
           'Could not save game statistics',
-          'Tap Continue to try again.',
+          const _WriteFailed('the statistics file'),
         );
         return;
       }
@@ -208,11 +215,26 @@ class GameController extends Notifier<GameSession> {
     _pump();
   });
 
-  /// Clears [GameSession.error] and starts the bots again.
+  /// Clears [GameSession.error] and resumes: if the hand result is waiting to
+  /// be acknowledged (its save failed), tries that again; otherwise starts the
+  /// bots again.
   Future<void> retry() async {
     if (!ref.mounted || state.error == null) return;
     state = state.copyWith(error: null);
-    _pump();
+    if (state.match?.awaitingHandAck ?? false) {
+      await acknowledgeHand();
+    } else {
+      _pump();
+    }
+  }
+
+  /// Dismisses [GameSession.error] without resuming play (e.g. after the
+  /// error was shown elsewhere, such as Home's SnackBar for a failed new
+  /// match). Bots resume the next time the table is shown
+  /// ([setPaused] with `false`) or the player acts.
+  void clearError() {
+    if (!ref.mounted || state.error == null) return;
+    state = state.copyWith(error: null);
   }
 
   /// Stops bot moves while [paused] (app in the background, or the table not
@@ -305,9 +327,11 @@ class GameController extends Notifier<GameSession> {
     return saving;
   }
 
+  /// Logs the details of [e] and returns a short message for the player
+  /// (no raw exception text).
   static String _describe(String what, Object e, [StackTrace? st]) {
     debugPrint('$what: $e${st == null ? '' : '\n$st'}');
-    return '$what ($e)';
+    return friendlyError(what, e);
   }
 
   /// Stops play with an error (if [m] is still the current match) and
@@ -366,6 +390,11 @@ class GameController extends Notifier<GameSession> {
     final collectionDelay = collecting == null
         ? null
         : Future<void>.delayed(pause);
+    if (collecting != null) {
+      // The next bot's delay runs during the collection, not after it.
+      _earlyDelay = Future<void>.delayed(ref.read(botDelayProvider));
+      _earlyDelayFor = next;
+    }
     if (newResult) await _recordStats(next);
     if (collectionDelay != null) {
       await collectionDelay;
@@ -489,14 +518,22 @@ class GameController extends Notifier<GameSession> {
         return;
       }
       // The bot thinks during the pause (they overlap rather than add up).
-      // After a reveal the pause is longer so its banner can be read.
-      final delay =
-          ref.read(botDelayProvider) +
-          (justRevealed(m) ? ref.read(revealPauseProvider) : Duration.zero);
+      // After a reveal the pause is longer so its banner can be read. After a
+      // trick collection the bot delay has already been running since the
+      // collection started, so the wait is the longer of the two.
+      final reveal = justRevealed(m)
+          ? ref.read(revealPauseProvider)
+          : Duration.zero;
+      final early = identical(_earlyDelayFor, m) ? _earlyDelay : null;
+      _earlyDelay = null;
+      _earlyDelayFor = null;
+      final Future<void> pause = early == null
+          ? Future<void>.delayed(ref.read(botDelayProvider) + reveal)
+          : early.then((_) => Future<void>.delayed(reveal));
       final GameAction action;
       try {
         final thinking = _think(s, m.difficulty.botFor(s.turn!, m.humanSeat));
-        await Future.wait<void>([thinking, Future<void>.delayed(delay)]);
+        await Future.wait<void>([thinking, pause]);
         action = await thinking;
       } catch (e, st) {
         if (ref.mounted && token == _pumpToken) {
@@ -519,6 +556,22 @@ class GameController extends Notifier<GameSession> {
     }
   }
 }
+
+/// A write that reported failure without an exception of its own.
+class _WriteFailed implements IOException {
+  const _WriteFailed(this.what);
+  final String what;
+
+  @override
+  String toString() => 'Could not write $what';
+}
+
+/// The player-facing message for a failure while doing [what] (e.g.
+/// "Could not save your move"): [what] plus advice, never the raw text of
+/// [error]. Storage errors suggest checking free space.
+String friendlyError(String what, Object error) => error is IOException
+    ? '$what. Check that your phone has free storage, then try again.'
+    : '$what. Please try again.';
 
 /// What a finished hand adds to the stats: a contract by the human's team
 /// (made or not) and/or the match result.

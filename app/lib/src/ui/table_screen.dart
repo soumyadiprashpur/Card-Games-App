@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,14 +16,17 @@ import 'seat_plate.dart';
 import 'table_actions.dart';
 import 'table_ctx.dart';
 import 'table_header.dart';
+import 'table_text.dart';
 import 'theme.dart';
 import 'trick_area.dart';
 import 'trump_picker.dart';
 import 'trump_slot.dart';
 
 /// How long the finished table stays up after the last trick is collected
-/// when trump was revealed in trick 8, so the reveal banner and the flip
-/// are seen before the hand result covers them (audit U7).
+/// when the bidder's 7th card was played face up (a forced reveal) in
+/// trick 8, so the reveal banner and the flip are seen before the hand
+/// result covers them (audit U7). A called reveal already gets its own
+/// pause before the next card, so it needs no hold.
 const lastTrickRevealHold = Duration(milliseconds: 1500);
 
 class TableScreen extends ConsumerStatefulWidget {
@@ -35,6 +39,10 @@ class TableScreen extends ConsumerStatefulWidget {
 class _TableScreenState extends ConsumerState<TableScreen> {
   /// The finished-hand table shown during [lastTrickRevealHold].
   MatchState? _held;
+
+  /// Keeps the trump picker (and its selection) when the phone rotates and
+  /// the table switches between the portrait and landscape layouts.
+  final _pickerKey = GlobalKey(debugLabel: 'trump-picker');
   Timer? _holdTimer;
 
   @override
@@ -51,7 +59,7 @@ class _TableScreenState extends ConsumerState<TableScreen> {
     if (!m.awaitingHandAck || r == null || r.handNumber != was.handNumber) {
       return;
     }
-    if (!r.trumpRevealed || r.revealTrick != 8) return;
+    if (r.revealTrick != 8 || !resultRevealForced(r, m.log)) return;
     _holdTimer?.cancel();
     setState(() => _held = was);
     _holdTimer = Timer(lastTrickRevealHold, () {
@@ -104,14 +112,22 @@ class _TableScreenState extends ConsumerState<TableScreen> {
           return Stack(
             children: [
               landscape
-                  ? _LandscapeTable(ctx: ctx, height: box.maxHeight)
-                  : _PortraitTable(ctx: ctx, height: box.maxHeight),
+                  ? _LandscapeTable(
+                      ctx: ctx,
+                      height: box.maxHeight,
+                      pickerKey: _pickerKey,
+                    )
+                  : _PortraitTable(
+                      ctx: ctx,
+                      height: box.maxHeight,
+                      pickerKey: _pickerKey,
+                    ),
               RevealBanner(
                 view: view,
                 human: m.humanSeat,
-                alignment: landscape
-                    ? const Alignment(-0.25, -0.62)
-                    : const Alignment(0, -0.55),
+                // Over the score bar, so it never hides trick cards or
+                // seats (the trump chip there says the same thing).
+                alignment: Alignment.topCenter,
               ),
             ],
           );
@@ -152,7 +168,7 @@ class ErrorBanner extends ConsumerWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Something went wrong: $error',
+                error, // already a friendly sentence
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -178,6 +194,12 @@ class ErrorBanner extends ConsumerWidget {
   }
 }
 
+/// Whether the human must decide on a double or redouble now.
+bool _doubling(TableCtx ctx) =>
+    ctx.myTurn &&
+    (ctx.view.phase == Phase.doubleOpp ||
+        ctx.view.phase == Phase.doubleBidTeam);
+
 /// The bottom bar glows gold while it is the human's turn.
 BoxDecoration _handBar(bool glow) => BoxDecoration(
   color: Royal.velvetDark,
@@ -194,9 +216,14 @@ BoxDecoration _handBar(bool glow) => BoxDecoration(
 // ------------------------------------------------------------------ layouts
 
 class _PortraitTable extends StatelessWidget {
-  const _PortraitTable({required this.ctx, required this.height});
+  const _PortraitTable({
+    required this.ctx,
+    required this.height,
+    required this.pickerKey,
+  });
   final TableCtx ctx;
   final double height;
+  final GlobalKey pickerKey;
 
   @override
   Widget build(BuildContext context) {
@@ -208,7 +235,7 @@ class _PortraitTable extends StatelessWidget {
         TableHeader(ctx: ctx),
         Expanded(
           child: ctx.choosingTrump
-              ? _PickerPane(ctx: ctx, landscape: false)
+              ? _PickerPane(ctx: ctx, landscape: false, pickerKey: pickerKey)
               : _Felt(ctx: ctx, landscape: false),
         ),
         Container(
@@ -222,6 +249,8 @@ class _PortraitTable extends StatelessWidget {
               if (v.phase == Phase.play) ...[
                 const SizedBox(height: 4),
                 PlayButtons(ctx: ctx),
+                // Playable cards lift a little; keep them off the buttons.
+                const SizedBox(height: 4),
               ],
               if (v.phase == Phase.auction && ctx.myTurn) ...[
                 const SizedBox(height: 6),
@@ -237,9 +266,14 @@ class _PortraitTable extends StatelessWidget {
 }
 
 class _LandscapeTable extends StatelessWidget {
-  const _LandscapeTable({required this.ctx, required this.height});
+  const _LandscapeTable({
+    required this.ctx,
+    required this.height,
+    required this.pickerKey,
+  });
   final TableCtx ctx;
   final double height;
+  final GlobalKey pickerKey;
 
   @override
   Widget build(BuildContext context) {
@@ -254,7 +288,11 @@ class _LandscapeTable extends StatelessWidget {
             children: [
               Expanded(
                 child: ctx.choosingTrump
-                    ? _PickerPane(ctx: ctx, landscape: true)
+                    ? _PickerPane(
+                        ctx: ctx,
+                        landscape: true,
+                        pickerKey: pickerKey,
+                      )
                     : _Felt(ctx: ctx, landscape: true),
               ),
               if (!ctx.choosingTrump)
@@ -266,7 +304,9 @@ class _LandscapeTable extends StatelessWidget {
                       left: BorderSide(color: Royal.trim, width: 2),
                     ),
                   ),
-                  padding: const EdgeInsets.all(8),
+                  // Tight vertical padding: the 740×336 panel must fit
+                  // the prompt plus Reveal trump, Last trick and Skip.
+                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
                   child: v.phase == Phase.play
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,25 +316,35 @@ class _LandscapeTable extends StatelessWidget {
                                 child: StatusLine(ctx: ctx, compact: true),
                               ),
                             ),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 2),
                             PlayButtonColumn(ctx: ctx),
                           ],
                         )
-                      : SingleChildScrollView(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              StatusLine(ctx: ctx, compact: true),
-                              if (v.phase == Phase.auction && ctx.myTurn) ...[
-                                const SizedBox(height: 8),
-                                BidControls(
-                                  key: ValueKey(v.stateVersion),
-                                  ctx: ctx,
-                                  compact: true,
-                                ),
-                              ],
+                      // The controls stay pinned and fully visible; only
+                      // a long prompt above them may scroll.
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Flexible(
+                              child: SingleChildScrollView(
+                                child: StatusLine(ctx: ctx, compact: true),
+                              ),
+                            ),
+                            if (v.phase == Phase.auction && ctx.myTurn) ...[
+                              const SizedBox(height: 8),
+                              BidControls(
+                                key: ValueKey(v.stateVersion),
+                                ctx: ctx,
+                                compact: true,
+                              ),
                             ],
-                          ),
+                            // Landscape asks about doubling here, so the felt
+                            // (and its TRUMP slot) stays uncovered.
+                            if (_doubling(ctx)) ...[
+                              const SizedBox(height: 8),
+                              DoublePrompt(ctx: ctx, compact: true),
+                            ],
+                          ],
                         ),
                 ),
             ],
@@ -312,9 +362,14 @@ class _LandscapeTable extends StatelessWidget {
 }
 
 class _PickerPane extends ConsumerWidget {
-  const _PickerPane({required this.ctx, required this.landscape});
+  const _PickerPane({
+    required this.ctx,
+    required this.landscape,
+    required this.pickerKey,
+  });
   final TableCtx ctx;
   final bool landscape;
+  final GlobalKey pickerKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
@@ -323,6 +378,7 @@ class _PickerPane extends ConsumerWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: TrumpPicker(
+          key: pickerKey,
           hand: ctx.view.myHand,
           landscape: landscape,
           onConfirm: ctx.busy
@@ -371,11 +427,10 @@ class _Felt extends StatelessWidget {
                 : (box.maxWidth < 380 ? 48.0 : 56.0);
             Widget center;
             switch (v.phase) {
+              // Boxes keep their text at full size; a felt too short for one
+              // scrolls it rather than shrinking it (audit N10).
               case Phase.auction:
-                center = FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: _AuctionBox(ctx: ctx),
-                );
+                center = SingleChildScrollView(child: _AuctionBox(ctx: ctx));
               case Phase.play:
                 // The layout gives the trick a square box of
                 // trickSpan × card width.
@@ -390,21 +445,21 @@ class _Felt extends StatelessWidget {
                     exitOf: (seat) => seatExit(seat, h),
                     cardWidth: b.maxWidth / trickSpan,
                     trumpSuit: v.trumpSuit,
-                    nameOf: ctx.name,
+                    wonText: (t) => trickWonText(t.winner, t.points, h),
                   ),
                 );
               case Phase.doubleOpp:
               case Phase.doubleBidTeam:
-                center = FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: ctx.myTurn
-                      ? DoublePrompt(ctx: ctx)
-                      : _InfoBox(text: waitingText(ctx)),
-                );
+                center = landscape && ctx.myTurn
+                    ? const SizedBox.shrink() // asked in the side rail
+                    : SingleChildScrollView(
+                        child: ctx.myTurn
+                            ? DoublePrompt(ctx: ctx)
+                            : _InfoBox(text: waitingText(ctx)),
+                      );
               case Phase.trumpSelect:
               case Phase.matchEnd:
-                center = FittedBox(
-                  fit: BoxFit.scaleDown,
+                center = SingleChildScrollView(
                   child: _InfoBox(text: waitingText(ctx)),
                 );
             }
@@ -413,6 +468,9 @@ class _Felt extends StatelessWidget {
               play: play,
               slotCardWidth: slotW,
               slotHorizontal: slotHorizontal,
+              minTrickCard: landscape
+                  ? FeltLayout.defaultMinTrickCard
+                  : FeltLayout.portraitMinTrickCard,
               partner: SeatPlate(
                 seat: Seats.partner(h),
                 ctx: ctx,
@@ -457,7 +515,13 @@ class _Felt extends StatelessWidget {
                       ctx: ctx,
                       cardWidth: slotW,
                       horizontal: slotHorizontal,
-                      maxWidth: landscape || !play ? 170 : 150,
+                      // Landscape has room for one-line captions. A short
+                      // portrait felt keeps the slot narrow so it stays
+                      // clear of the trick's bottom card (its captions may
+                      // wrap to two lines there).
+                      maxWidth: landscape || !play
+                          ? math.min(200, box.maxWidth * 0.56)
+                          : 150,
                     )
                   : null,
               center: center,
@@ -477,14 +541,16 @@ class _InfoBox extends StatelessWidget {
   Widget build(BuildContext context) {
     if (text.isEmpty) return const SizedBox.shrink();
     return Container(
+      constraints: const BoxConstraints(maxWidth: 320),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0x40000000),
+        color: Royal.feltShade,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0x59D4A84B)),
+        border: Border.all(color: Royal.goldLine),
       ),
       child: Text(
         text,
+        textAlign: TextAlign.center,
         style: const TextStyle(color: Colors.white, fontSize: 15),
       ),
     );
@@ -505,11 +571,12 @@ class _AuctionBox extends StatelessWidget {
         ? '${ctx.name(holder)} vs ${ctx.name(challenger)}'
         : (v.turn == null ? '' : 'Waiting for ${ctx.name(v.turn!)}');
     return Container(
+      constraints: const BoxConstraints(maxWidth: 340),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0x40000000),
+        color: Royal.feltShade,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x80D4A84B)),
+        border: Border.all(color: Royal.goldLineStrong),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -527,6 +594,7 @@ class _AuctionBox extends StatelessWidget {
             v.highBid == null
                 ? 'No bids yet'
                 : 'High bid ${v.highBid} · ${ctx.name(v.highBidder!)}',
+            textAlign: TextAlign.center,
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w900,
@@ -536,6 +604,7 @@ class _AuctionBox extends StatelessWidget {
           if (duel.isNotEmpty)
             Text(
               duel,
+              textAlign: TextAlign.center,
               style: const TextStyle(color: Royal.textSoft, fontSize: 14),
             ),
         ],

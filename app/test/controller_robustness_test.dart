@@ -11,7 +11,6 @@ import 'package:twentynine/src/game/providers.dart';
 import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/persistence/saved_match.dart';
 
-import 'game_controller_test.dart' show playWholeMatch, settle;
 import 'test_helpers.dart';
 
 /// A memory store whose match saves can be held back (to create races) or
@@ -105,13 +104,6 @@ MatchState thrownIn() {
   }
 }
 
-Future<void> until(bool Function() done) async {
-  for (var i = 0; i < 10000 && !done(); i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-  expect(done(), isTrue, reason: 'condition never became true');
-}
-
 GameAction withVersion(GameAction a, int version) => GameAction(
   seat: a.seat,
   move: a.move,
@@ -135,7 +127,8 @@ void main() {
       final ctrl = c.read(gameProvider.notifier);
       await settle(c);
       var session = c.read(gameProvider);
-      expect(session.error, contains('boom'));
+      expect(session.error, contains('A bot could not choose a move'));
+      expect(session.error, isNot(contains('boom')), reason: 'no raw text');
       expect(session.busy, isFalse);
       expect(store.matchWrites, 0);
 
@@ -169,9 +162,11 @@ void main() {
 
       store.failNextMatchSave = const FileSystemException('disk full');
       final err = await ctrl.play(move);
-      expect(err, contains('disk full'));
+      expect(err, contains('Could not save your move'));
+      expect(err, contains('free storage'));
+      expect(err, isNot(contains('disk full')), reason: 'no raw text');
       var session = c.read(gameProvider);
-      expect(session.error, contains('disk full'));
+      expect(session.error, contains('free storage'));
       expect(session.busy, isFalse);
       expect(session.match!.state.stateVersion, start.stateVersion);
 
@@ -194,7 +189,7 @@ void main() {
       await ctrl.skipToHandEnd();
       final session = c.read(gameProvider);
       expect(session.busy, isFalse);
-      expect(session.error, contains('disk full'));
+      expect(session.error, contains('free storage'));
       await ctrl.retry();
       expect(c.read(gameProvider).error, isNull);
       expect(ctrl.canSkip, isTrue);
@@ -211,9 +206,86 @@ void main() {
       expect(c.read(gameProvider).busy, isFalse);
       expect(c.read(gameProvider).error, isNotNull);
       expect(c.read(gameProvider).match!.awaitingHandAck, isTrue);
+      // Retry alone saves the acknowledgement again (N1).
       await ctrl.retry();
-      await ctrl.acknowledgeHand();
+      expect(c.read(gameProvider).error, isNull);
       expect(c.read(gameProvider).match!.awaitingHandAck, isFalse);
+      expect((await store.loadMatch())!.awaitingHandAck, isFalse);
+    });
+
+    test('Retry after a failed stats write records and acknowledges', () async {
+      final (before, move) = lastCardOfMatch();
+      final store = GatedStore()..statsFailures = 2;
+      final c = containerFor(
+        store,
+        initial: SavedMatch(
+          state: before,
+          log: const [],
+          acknowledgedHand: before.handNumber - 1,
+          difficulty: Difficulty.easy,
+          humanSeat: before.turn!,
+          statsRecorded: false,
+        ),
+      );
+      addTearDown(c.dispose);
+      final ctrl = c.read(gameProvider.notifier);
+      await settle(c);
+      expect(await ctrl.play(move), isNull); // first stats write fails
+      await ctrl.acknowledgeHand(); // second fails
+      final error = c.read(gameProvider).error!;
+      expect(error, startsWith('Could not save game statistics.'));
+      expect(error, contains('free storage'));
+      expect(error, isNot(contains('Tap Continue')));
+      expect(error, isNot(contains('unavailable')), reason: 'no raw text');
+
+      await ctrl.retry();
+      expect(c.read(gameProvider).error, isNull);
+      expect((await store.loadStats()).matchesPlayed, 1);
+      expect((await store.loadMatch())!.awaitingHandAck, isFalse);
+    });
+
+    test('friendlyError hides exception text and fits storage errors', () {
+      expect(
+        friendlyError('Could not save', const FileSystemException('ENOSPC')),
+        'Could not save. Check that your phone has free storage, then try '
+        'again.',
+      );
+      expect(
+        friendlyError('A bot could not choose a move', StateError('x')),
+        'A bot could not choose a move. Please try again.',
+      );
+    });
+
+    test('a failed new match keeps the old match; clearError dismisses the '
+        'error and play resumes when the table is shown (N3)', () async {
+      final store = GatedStore();
+      final start = botStart();
+      final c = containerFor(store, initial: saved(start));
+      addTearDown(c.dispose);
+      final ctrl = c.read(gameProvider.notifier);
+      ctrl.setPaused(true); // Home is showing
+      await settle(c);
+      expect(store.matchWrites, 0);
+
+      store.failNextMatchSave = const FileSystemException('disk full');
+      await ctrl.newMatch(Difficulty.hard, seed: 9);
+      var session = c.read(gameProvider);
+      expect(session.error, startsWith('Could not start a new match.'));
+      expect(session.busy, isFalse);
+      expect(identical(session.match!.state, start), isTrue);
+
+      ctrl.clearError();
+      session = c.read(gameProvider);
+      expect(session.error, isNull);
+      expect(identical(session.match!.state, start), isTrue);
+      ctrl.clearError(); // no-op without an error
+      expect(c.read(gameProvider).error, isNull);
+
+      ctrl.setPaused(false); // back on the table
+      await settle(c);
+      session = c.read(gameProvider);
+      expect(session.error, isNull);
+      expect(session.match!.state.stateVersion, greaterThan(0));
     });
 
     test('a rejected bot move stops the loop instead of spinning', () async {
@@ -264,7 +336,7 @@ void main() {
       final first = ctrl.acknowledgeHand();
       expect(c.read(gameProvider).busy, isTrue);
       await ctrl.acknowledgeHand(); // ignored while busy
-      await until(() => store.gates.isNotEmpty);
+      await until(() => store.gates.isNotEmpty, ctrl: ctrl);
       await Future<void>.delayed(Duration.zero);
       expect(store.gates, hasLength(1));
       store.gate = false;
@@ -281,7 +353,7 @@ void main() {
       final first = ctrl.newMatch(Difficulty.easy, seed: 1);
       expect(c.read(gameProvider).busy, isTrue);
       await ctrl.newMatch(Difficulty.hard, seed: 2); // ignored
-      await until(() => store.gates.isNotEmpty);
+      await until(() => store.gates.isNotEmpty, ctrl: ctrl);
       await Future<void>.delayed(Duration.zero);
       expect(store.gates, hasLength(1));
       store.gate = false;
@@ -297,7 +369,10 @@ void main() {
       final c = containerFor(store, initial: saved(botStart()));
       addTearDown(c.dispose);
       final ctrl = c.read(gameProvider.notifier);
-      await until(() => store.gates.isNotEmpty); // a bot move is saving
+      await until(
+        () => store.gates.isNotEmpty,
+        ctrl: ctrl,
+      ); // a bot move is saving
       final starting = ctrl.newMatch(Difficulty.hard, seed: 77);
       expect(c.read(gameProvider).busy, isTrue);
       await Future<void>.delayed(Duration.zero);
@@ -394,7 +469,7 @@ void main() {
       );
       addTearDown(c.dispose);
       final ctrl = c.read(gameProvider.notifier);
-      await until(() => calls == 1);
+      await until(() => calls == 1, ctrl: ctrl);
       ctrl.setPaused(true);
       gate.complete();
       await settle(c);
@@ -762,7 +837,10 @@ void main() {
         addTearDown(c.dispose);
         final ctrl = c.read(gameProvider.notifier);
         final played = ctrl.play(move);
-        await until(() => c.read(gameProvider).collectingState != null);
+        await until(
+          () => c.read(gameProvider).collectingState != null,
+          ctrl: ctrl,
+        );
         final session = c.read(gameProvider);
         expect(session.match!.state.phase, Phase.matchEnd, reason: 'saved');
         final shown = session.collectingState!;
@@ -831,8 +909,12 @@ void main() {
         ),
       );
       addTearDown(c.dispose);
-      final played = c.read(gameProvider.notifier).play(move);
-      await until(() => c.read(gameProvider).collectingState != null);
+      final ctrl = c.read(gameProvider.notifier);
+      final played = ctrl.play(move);
+      await until(
+        () => c.read(gameProvider).collectingState != null,
+        ctrl: ctrl,
+      );
       final shown = c.read(gameProvider).collectingState!;
       expect(shown.trumpRevealed, isTrue);
       expect(shown.revealForced, isTrue);

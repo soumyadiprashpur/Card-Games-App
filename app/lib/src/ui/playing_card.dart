@@ -197,7 +197,8 @@ class PlayingCard extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: '${cardSpoken(card)}${trump ? ', trump' : ''}'
+      label:
+          '${cardSpoken(card)}${trump ? ', trump' : ''}'
           '${enabled ? '' : ', not playable'}',
       button: onTap != null,
       enabled: enabled,

@@ -28,11 +28,17 @@ class _BidControlsState extends ConsumerState<BidControls> {
         if (mv is BidMove) mv.value,
     ]..sort();
     final h = widget.compact ? 44.0 : 52.0;
+    final padding = EdgeInsets.symmetric(horizontal: widget.compact ? 6 : 16);
     final pass = OutlinedButton(
-      style: OutlinedButton.styleFrom(minimumSize: Size(64, h)),
+      style: OutlinedButton.styleFrom(
+        minimumSize: Size(widget.compact ? 48 : 64, h),
+        padding: padding,
+      ),
       onPressed: busy ? null : () => sendMove(context, ref, const PassMove()),
       child: const Text(
         'Pass',
+        maxLines: 1,
+        softWrap: false,
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     );
@@ -47,7 +53,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
       style: IconButton.styleFrom(
         backgroundColor: Royal.cream,
         foregroundColor: Royal.velvetDark,
-        disabledBackgroundColor: const Color(0x33F6E7C8),
+        disabledBackgroundColor: Royal.creamFaint,
         minimumSize: Size(widget.compact ? 44 : 48, widget.compact ? 44 : 48),
       ),
       icon: Icon(icon),
@@ -75,23 +81,34 @@ class _BidControlsState extends ConsumerState<BidControls> {
       ],
     );
     final bid = FilledButton(
-      style: FilledButton.styleFrom(minimumSize: Size(64, h)),
+      style: FilledButton.styleFrom(
+        minimumSize: Size(widget.compact ? 48 : 64, h),
+        padding: padding,
+      ),
       onPressed: busy ? null : () => sendMove(context, ref, BidMove(value)),
       child: Text(
         hold ? 'Hold $value' : 'Bid $value',
+        maxLines: 1,
+        softWrap: false,
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
       ),
     );
     if (widget.compact) {
+      // Bid and Pass side by side, so both fit the short landscape panel
+      // without scrolling.
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(child: stepper),
           const SizedBox(height: 6),
-          bid,
-          const SizedBox(height: 6),
-          pass,
+          Row(
+            children: [
+              Expanded(flex: 3, child: bid),
+              const SizedBox(width: 6),
+              Expanded(flex: 2, child: pass),
+            ],
+          ),
         ],
       );
     }
@@ -115,8 +132,12 @@ class _BidControlsState extends ConsumerState<BidControls> {
 /// The double / redouble decision, shown as a card in the middle of the
 /// felt so the hand below doesn't move. "No double" is the default.
 class DoublePrompt extends ConsumerWidget {
-  const DoublePrompt({super.key, required this.ctx});
+  const DoublePrompt({super.key, required this.ctx, this.compact = false});
   final TableCtx ctx;
+
+  /// Just the two buttons, stacked, for the landscape side rail (the status
+  /// line above them asks the question).
+  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -132,6 +153,27 @@ class DoublePrompt extends ConsumerWidget {
               'Double: the hand counts ×2.';
     final yes = redouble ? const RedoubleMove() : const DoubleMove();
     final no = redouble ? const NoRedoubleMove() : const NoDoubleMove();
+    // Labels keep their full size (they wrap rather than shrink).
+    const buttonPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    if (compact) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton(
+            style: FilledButton.styleFrom(padding: buttonPadding),
+            onPressed: ctx.busy ? null : () => sendMove(context, ref, no),
+            child: Text(redouble ? 'No redouble' : 'No double'),
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(padding: buttonPadding),
+            onPressed: ctx.busy ? null : () => sendMove(context, ref, yes),
+            child: Text(redouble ? 'Redouble (×4)' : 'Double (×2)'),
+          ),
+        ],
+      );
+    }
     return Container(
       constraints: const BoxConstraints(maxWidth: 320),
       margin: const EdgeInsets.symmetric(horizontal: 12),
@@ -157,20 +199,24 @@ class DoublePrompt extends ConsumerWidget {
             children: [
               Expanded(
                 child: FilledButton(
+                  style: FilledButton.styleFrom(padding: buttonPadding),
                   onPressed: ctx.busy ? null : () => sendMove(context, ref, no),
-                  child: FittedBox(
-                    child: Text(redouble ? 'No redouble' : 'No double'),
+                  child: Text(
+                    redouble ? 'No redouble' : 'No double',
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(padding: buttonPadding),
                   onPressed: ctx.busy
                       ? null
                       : () => sendMove(context, ref, yes),
-                  child: FittedBox(
-                    child: Text(redouble ? 'Redouble' : 'Double'),
+                  child: Text(
+                    redouble ? 'Redouble' : 'Double',
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),

@@ -51,9 +51,20 @@ class FeltLayout extends StatelessWidget {
     this.piles,
     this.you,
     this.slot,
+    this.minTrickCard = defaultMinTrickCard,
   });
 
+  /// The smallest trick card used on short landscape felts.
+  static const defaultMinTrickCard = 34.0;
+
+  /// The smallest trick card in portrait (audit U12: rank and suit stay
+  /// readable on 360×640).
+  static const portraitMinTrickCard = 40.0;
+
   final bool play;
+
+  /// The trick's cards are never narrower than this.
+  final double minTrickCard;
   final double slotCardWidth;
   final bool slotHorizontal;
   final Widget partner, left, right, center;
@@ -65,6 +76,7 @@ class FeltLayout extends StatelessWidget {
       play: play,
       slotCardWidth: slotCardWidth,
       slotHorizontal: slotHorizontal,
+      minCard: minTrickCard,
     ),
     children: [
       LayoutId(id: _Id.partner, child: partner),
@@ -84,15 +96,17 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
     required this.play,
     required this.slotCardWidth,
     required this.slotHorizontal,
+    required this.minCard,
   });
 
   final bool play;
   final double slotCardWidth;
   final bool slotHorizontal;
+  final double minCard;
 
   static const gap = 6.0;
-  static const minCard = 34.0;
   static const maxCard = 90.0;
+  static const floorCard = 28.0;
 
   @override
   void performLayout(Size size) {
@@ -113,7 +127,8 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
     final slot = lay(
       _Id.slot,
       loose.copyWith(
-        maxWidth: w * 0.48,
+        // Captions beside the card need the extra width to stay on one line.
+        maxWidth: w * (slotHorizontal ? 0.56 : 0.48),
         maxHeight: play ? math.max(0, h - right.height - gap) : h,
       ),
     );
@@ -156,12 +171,19 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
       positionChild(_Id.right, Offset(w - right.width, 0));
       final top =
           math.max(partner.height, math.max(left.height, right.height)) + gap;
-      var bottom = hasChild(_Id.slot) ? slotTop - gap : h;
-      if (hasChild(_Id.you)) bottom = math.min(bottom, h);
-      // A decision box may cover the slot rather than shrink too far.
-      if (bottom - top < 150) bottom = h;
-      final region = Rect.fromLTRB(0, top, w, math.max(top, bottom));
-      final c = layoutChild(_Id.center, BoxConstraints.loose(region.size));
+      final bottom = hasChild(_Id.slot) ? slotTop - gap : h;
+      // The box keeps its full size (its text never shrinks): it sits
+      // between the plates and the slot if it fits there, else it may
+      // cover the slot, and on a very short felt the plates too.
+      final c = layoutChild(_Id.center, BoxConstraints.loose(size));
+      final Rect region;
+      if (c.height <= bottom - top) {
+        region = Rect.fromLTRB(0, top, w, bottom);
+      } else if (c.height <= h - top) {
+        region = Rect.fromLTRB(0, top, w, h);
+      } else {
+        region = Offset.zero & size;
+      }
       positionChild(
         _Id.center,
         Offset(
@@ -191,7 +213,10 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
       return !cards.any((c) => blockers.any((b) => b.overlaps(c)));
     }
 
-    for (; cw >= minCard; cw -= 1) {
+    // Biggest first, so a clear size of at least [minCard] always wins. If
+    // none clears (unusually long captions), a smaller trick that touches
+    // nothing beats an overlapping one, down to [floorCard].
+    for (; cw >= floorCard; cw -= 1) {
       final span = cw * trickSpan;
       final centred = top0 + (h - top0 - span) / 2;
       if (clear(cw, centred)) {
@@ -231,5 +256,6 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
   bool shouldRelayout(_FeltDelegate old) =>
       old.play != play ||
       old.slotCardWidth != slotCardWidth ||
-      old.slotHorizontal != slotHorizontal;
+      old.slotHorizontal != slotHorizontal ||
+      old.minCard != minCard;
 }

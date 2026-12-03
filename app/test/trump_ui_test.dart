@@ -2,6 +2,7 @@ import 'package:engine_29/engine_29.dart' hide Card;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/game/game_controller.dart';
+import 'package:twentynine/src/game/providers.dart';
 import 'package:twentynine/src/ui/playing_card.dart';
 import 'package:twentynine/src/ui/hand_view.dart';
 import 'package:twentynine/src/ui/trick_area.dart';
@@ -32,20 +33,18 @@ void main() {
     expect(find.text('Only you know'), findsOneWidget);
     expect(find.text('only you'), findsOneWidget); // top-bar chip
     expect(find.text('Hearts'), findsWidgets);
-    expect(find.text('Revealed to everyone'), findsNothing);
+    expect(find.text('Revealed to all'), findsNothing);
     expect(find.byType(CardBack), findsWidgets); // won-trick piles only
     expect(trumpBack, findsNothing);
   });
 
-  testWidgets('after a reveal the slot says "Revealed to everyone"', (
-    tester,
-  ) async {
+  testWidgets('after a reveal the slot says "Revealed to all"', (tester) async {
     final s = botRevealedThenSouth(TrumpChoice.hearts);
     await openTable(tester, s);
     final who = seatName(s.revealedBy!, Seats.south);
-    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Revealed to all'), findsOneWidget);
     expect(
-      find.text('by $who · trick ${s.revealTrick}'),
+      find.text('by $who ·\u00A0trick\u00A0${s.revealTrick}'),
       findsOneWidget,
       reason: 'names who revealed and when',
     );
@@ -89,7 +88,7 @@ void main() {
     final m = containerOf(tester).read(gameProvider).match!;
     expect(m.log.last.move, const CallRevealMove());
     expect(m.log.last.seat, Seats.south);
-    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Revealed to all'), findsOneWidget);
     expect(find.textContaining('You revealed trump'), findsOneWidget);
     expect(
       find.textContaining(
@@ -136,11 +135,14 @@ void main() {
     var seen = false;
     for (var i = 0; i < 20 && !seen; i++) {
       await tester.pump(const Duration(milliseconds: 20));
-      seen = find.text('$who revealed trump: ♥︎ Hearts').evaluate().isNotEmpty;
+      seen = find
+          .textContaining('$who revealed trump: ￼ Hearts') // chip
+          .evaluate()
+          .isNotEmpty;
     }
     expect(seen, isTrue, reason: 'banner names $who');
     await tester.pump(const Duration(milliseconds: 450));
-    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Revealed to all'), findsOneWidget);
     // The banner goes away after about 2.5 s.
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 50));
@@ -153,7 +155,7 @@ void main() {
     await openTable(tester, s);
     expect(find.text('NO\nTRUMP'), findsOneWidget);
     expect(find.text('No trump (Joker)'), findsOneWidget);
-    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Revealed to all'), findsOneWidget);
     expect(find.text('No trump'), findsOneWidget); // chip
   });
 
@@ -200,7 +202,7 @@ void main() {
     );
     expect(
       find.text(
-        'Won by ${seatRef(t.winner, Seats.south)} · '
+        '${seatName(t.winner, Seats.south)} won · '
         '${t.points} ${t.points == 1 ? 'pt' : 'pts'}',
       ),
       findsOneWidget,
@@ -208,7 +210,7 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('Won by'), findsNothing);
+    expect(find.textContaining(' won · '), findsNothing);
   });
 
   testWidgets('forced reveal in trick 8 is visible before the hand result', (
@@ -225,7 +227,7 @@ void main() {
       ),
     );
     setScreen(tester, const Size(360, 640));
-    const collection = Duration(milliseconds: 950);
+    const collection = trickCollectionDuration;
     await tester.pumpWidget(
       appWith(
         MemoryLocalStore(),
@@ -238,7 +240,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const ValueKey('reveal-banner')), findsOneWidget);
-    expect(find.text('Revealed to everyone'), findsOneWidget);
+    expect(find.text('Revealed to all'), findsOneWidget);
     expect(find.text('Continue'), findsNothing);
     await tester.pump(collection);
     expect(find.text('Continue'), findsNothing);

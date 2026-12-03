@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:engine_29/engine_29.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 
 import 'felt_layout.dart';
 import 'playing_card.dart';
+import 'suit_text.dart';
 import 'table_ctx.dart';
 import 'table_text.dart';
 import 'theme.dart';
@@ -46,22 +48,12 @@ Future<void> confirmReveal(
   }
 }
 
-/// A small ivory chip with a suit mark, readable on maroon for all suits.
-class SuitChip extends StatelessWidget {
-  const SuitChip({super.key, required this.suit, this.size = 15});
-  final Suit suit;
-  final double size;
+/// The TRUMP slot's public-state caption (short enough for one line in
+/// every layout; see trump_ui_test).
+const revealedToAllText = 'Revealed to all';
 
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: EdgeInsets.all(size * 0.14),
-    decoration: BoxDecoration(
-      color: Royal.ivory,
-      borderRadius: BorderRadius.circular(size * 0.3),
-    ),
-    child: SuitMark(suit: suit, size: size),
-  );
-}
+/// The TRUMP slot's private-state caption for the bidder.
+const onlyYouKnowText = 'Only you know';
 
 /// What the viewer knows about trump, as caption lines for the TRUMP slot.
 /// [revealed] is the state being shown (it lags the real state during the
@@ -204,7 +196,11 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
       );
     }
     final suit = v.trumpSuit;
-    if (!revealed && choice == TrumpChoice.seventhCard) {
+    // The face-down 7th card itself, unless it is the last card and so is
+    // shown (and played) in the hand row: then the slot shows its suit, so
+    // the card isn't on screen twice.
+    final inHandRow = widget.ctx.forcedSeventh != null && v.myHand.isEmpty;
+    if (!revealed && choice == TrumpChoice.seventhCard && !inHandRow) {
       final card = v.myFaceDownCard;
       if (card != null) return PlayingCard(card: card, width: _w, trump: true);
     }
@@ -321,12 +317,23 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
         ),
       ],
     );
-    Widget iconLine(IconData icon, String text, {Key? key}) => Row(
+    // A narrow slot (short portrait felt) has about 94 px beside the card.
+    // There the private/public line drops its leading icon, which the
+    // card's own lock / eye badge already shows, so it stays on one line.
+    final narrow = widget.horizontal && widget.maxWidth <= 160;
+    Widget iconLine(
+      IconData icon,
+      String text, {
+      Key? key,
+      bool badgeOnCard = false,
+    }) => Row(
       key: key,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 15, color: Royal.gold),
-        const SizedBox(width: 3),
+        if (!(narrow && badgeOnCard)) ...[
+          Icon(icon, size: 15, color: Royal.gold),
+          const SizedBox(width: 3),
+        ],
         Flexible(
           child: Text(
             text,
@@ -359,6 +366,7 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
         return Text(
           '7th card',
           style: strong,
+          textAlign: textAlign,
           key: const ValueKey('trump-what'),
         );
       }
@@ -385,18 +393,30 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
       if (v.trumpChoice == TrumpChoice.seventhCard &&
           fd != null &&
           forced == null) {
-        add(Text('7th card ${cardText(fd)}', style: soft));
+        add(
+          SuitText(
+            '7th card ${cardText(fd)}',
+            style: soft,
+            textAlign: textAlign,
+          ),
+        );
       }
       add(
-        iconLine(Icons.lock, 'Only you know', key: const ValueKey('private')),
+        iconLine(
+          Icons.lock,
+          onlyYouKnowText,
+          key: const ValueKey('private'),
+          badgeOnCard: true,
+        ),
       );
     } else {
       add(what());
       add(
         iconLine(
           Icons.visibility,
-          'Revealed to everyone',
+          revealedToAllText,
           key: const ValueKey('public'),
+          badgeOnCard: true,
         ),
       );
       final card = v.revealedTrumpCard;
@@ -406,7 +426,7 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
                 : '7th card ${cardText(card)}')
           : null;
       if (seventh != null) {
-        add(Text(seventh, style: soft, textAlign: textAlign));
+        add(SuitText(seventh, style: soft, textAlign: textAlign));
       }
       final by = revealedByText(v, ctx.human);
       if (by.isNotEmpty) add(Text(by, style: soft, textAlign: textAlign));
@@ -421,7 +441,7 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
     if (!ctx.busy && forced != null) {
       add(Text('Play 7th card', textAlign: textAlign, style: action));
     } else if (!ctx.busy && ctx.canCallReveal) {
-      add(const Text('Tap to reveal', style: action));
+      add(Text('Tap to reveal', textAlign: textAlign, style: action));
     }
     return lines;
   }
@@ -590,13 +610,47 @@ class _DashedBorder extends CustomPainter {
 
 /// The always-visible trump chip in the top bar. It never shrinks its text;
 /// give it a full-width row.
-class TrumpChip extends StatelessWidget {
+class TrumpChip extends StatefulWidget {
   const TrumpChip({super.key, required this.view});
   final SeatView view;
 
   @override
+  State<TrumpChip> createState() => _TrumpChipState();
+}
+
+/// When trump is revealed the chip turns public together with the TRUMP
+/// card's flip (half way through it), not a moment before.
+const _chipTurnDelay = Duration(milliseconds: 225);
+
+class _TrumpChipState extends State<TrumpChip> {
+  Timer? _turn;
+
+  @override
+  void didUpdateWidget(TrumpChip old) {
+    super.didUpdateWidget(old);
+    final o = old.view, n = widget.view;
+    if (!o.trumpRevealed && n.trumpRevealed && o.handNumber == n.handNumber) {
+      _turn?.cancel();
+      _turn = Timer(_chipTurnDelay, () {
+        if (mounted) setState(() => _turn = null);
+      });
+    } else if (n.handNumber != o.handNumber || !n.trumpRevealed) {
+      _turn?.cancel();
+      _turn = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final v = view;
+    final v = widget.view;
+    // Still private for a moment while the slot's card turns.
+    final revealed = v.trumpRevealed && _turn == null;
     if (v.bidder == null || v.phase == Phase.auction) {
       return const SizedBox.shrink();
     }
@@ -632,13 +686,13 @@ class TrumpChip extends StatelessWidget {
     } else {
       final suit = v.trumpSuit;
       if (choice == TrumpChoice.joker) {
-        parts.add(Text(v.trumpRevealed ? 'No trump' : 'Joker', style: dark));
+        parts.add(Text(revealed ? 'No trump' : 'Joker', style: dark));
       } else if (suit == null) {
         parts.add(const Text('7th card', style: dark));
       } else {
         parts.add(item(SuitMark(suit: suit, size: 15), suitName(suit), dark));
       }
-      if (v.trumpRevealed) {
+      if (revealed) {
         parts.add(
           item(
             const Icon(Icons.visibility, size: 15, color: Royal.velvetMid),
@@ -681,7 +735,7 @@ class RevealBanner extends StatefulWidget {
     super.key,
     required this.view,
     required this.human,
-    this.alignment = const Alignment(0, -0.55),
+    this.alignment = Alignment.topCenter,
   });
   final SeatView view;
   final int human;
@@ -741,7 +795,7 @@ class _RevealBannerState extends State<RevealBanner>
           },
           child: Container(
             key: const ValueKey('reveal-banner'),
-            margin: const EdgeInsets.symmetric(horizontal: 16),
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             constraints: const BoxConstraints(maxWidth: 380),
             decoration: BoxDecoration(
@@ -762,7 +816,7 @@ class _RevealBannerState extends State<RevealBanner>
                 const Icon(Icons.visibility, color: Royal.velvetDark),
                 const SizedBox(width: 8),
                 Flexible(
-                  child: Text(
+                  child: SuitText(
                     text,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
