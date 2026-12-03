@@ -15,6 +15,13 @@
   4. update CHECKLIST.md;
   5. push;
   6. report.
+- **Gap review done (~00:30):** see `docs/audit/gap-review.md`.
+  - Nearly all audit items are fixed.
+  - Remaining: APP-LOGIC items 2-7 and UI items 8-19 (fixers running in parallel, separate files); ENGINE item 1 (Hard timing on the device, from the device verifier); docs item 20.
+- **Also started (user asked, 2026-12-04): planning "play with friends" (online private rooms, Milestone 5).**
+  - 3 planning agents write `docs/friends/server.md` (server architecture and protocol), `docs/friends/app.md` (lobby, invite and online table UX, client architecture) and `docs/friends/setup-cost-risks.md` (Firebase, GCP setup steps, costs, alternatives, Play policy, milestones).
+  - Then merge them into `docs/PLAN-friends.md` **for user review before any implementation**.
+  - Server code later goes in the new `server/` folder (safe to build in parallel). App-side friends screens wait until the current fix round is verified and pushed.
 - Known open items from the device audit: East's card crowding the TRUMP title in portrait; a low-contrast spade in the forced-play prompt; the landscape trick counter wrapping.
 
 ## ▶ CURRENT STATE (2026-12-03 ~21:50 IST)
