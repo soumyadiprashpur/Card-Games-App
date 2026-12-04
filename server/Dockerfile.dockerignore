@@ -1,0 +1,9 @@
+# Used by BuildKit for `docker build -f server/Dockerfile .` (repo root
+# context): send only what the server build needs.
+*
+!packages/engine_29/
+!server/
+**/.dart_tool/
+**/build/
+**/*.db
+**/*.db-*

@@ -7,9 +7,12 @@ environment:
   sdk: ^3.6.0
 
 dependencies:
+  crypto: ^3.0.8
   engine_29:
     path: ../packages/engine_29
+  sqlite3: ^3.9.2
 
 dev_dependencies:
   lints: ^5.0.0
   test: ^1.25.0
+  web_socket_channel: ^3.0.3

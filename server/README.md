@@ -234,3 +234,154 @@ duplicate (same as `match_test.dart` "dedupe survives a reload").
 
 Must not touch: `room/`, `protocol/`, the store interface (extend only if
 the contract test is extended for both stores).
+
+## Storage (S4: SQLite)
+
+`lib/src/store/sqlite_store.dart`: `SqliteRoomStore implements RoomStore`,
+plus `Future<RoomStore> openSqliteStore(String path)` for `bin/` (wire it
+when `config.store == StoreKind.sqlite`, then `registry.loadActiveRooms()`
+at boot). Tests: `test/store/sqlite_store_test.dart` (the shared contract
+on a file and on `:memory:`, migrations, conflicts, injected faults at every
+point of a write, real `SQLITE_BUSY`, purge, two-connection and 8-isolate
+races, and a restart-and-resume match compared move by move with an
+uninterrupted run).
+
+**Database.** One file (`SQLITE_PATH`, e.g. `/var/lib/cardgame/rooms.db`),
+with `-wal`/`-shm` next to it. Pragmas at open: `journal_mode=WAL`,
+`synchronous=FULL`, `busy_timeout=5000`, `foreign_keys=ON`.
+
+| Table | Contents |
+|---|---|
+| `schema_migrations(version, applied_at_ms)` | Applied schema versions. Migrations are a list in `sqlite_store.dart`, applied in order at open, each in its own transaction. Append new ones; never edit a released one. A file with a newer version than the server knows is refused. |
+| `rooms` | `room_id` PK, `code`, `status`, `revision`, `member_uids` (JSON, order kept), `snapshot` (`Room.toJson()` as JSON text), `updated_at_ms`, `expire_at_ms`. Partial unique index `rooms_open_code ON rooms(code) WHERE status != 'closed'`. |
+| `room_members(room_id, uid)` | Lookup index for `findOpenRoomForUid`; rewritten on every commit. |
+| `room_actions` | The action log, PK `(room_id, revision)`. |
+
+**Writes.** `insertRoom`, `commit` and `purgeExpired` each run in one
+`BEGIN IMMEDIATE` transaction with prepared statements. `commit` is
+`UPDATE rooms ... WHERE room_id = ? AND revision = expected`; 0 rows →
+`StoreConflictException`; then the members and the action row; then
+`COMMIT`. Any error rolls the whole transaction back: unique-code violation
+→ `CodeTakenException`; `BUSY`/`LOCKED`/`IOERR`/`FULL`/`NOMEM`/`CANTOPEN`/
+`READONLY`/`PROTOCOL` → `StoreUnavailableException`; anything else is
+rethrown (a bug). `purgeExpired` deletes the rooms, their members and their
+action logs. Test hooks: `faultHook` (throw at `SqliteFaultPoint`s inside a
+write), `failNextCommits`, `commitCount`.
+
+**Native SQLite library.** `package:sqlite3` 3.x uses Dart build hooks
+(stable in this SDK). By default its hook downloads a prebuilt SQLite for
+the target (`sqlite3.dll` on Windows x64, `libsqlite3.so` on Linux arm64)
+from the package's GitHub release, checks it against a sha256 pinned in the
+package, and caches it in `.dart_tool/hooks_runner/`. So:
+- **Windows dev / tests:** nothing to install. `dart test` runs the hook
+  (first run needs internet once).
+- **Oracle VM (Linux ARM64):** build on the VM (or in an arm64 container)
+  with `dart build cli` (not `dart compile exe`, which does not bundle
+  native assets). The output is `build/cli/linux_arm64/bundle/` with
+  `bin/<server>` and `lib/libsqlite3.so`; deploy the whole `bundle/`
+  folder. Checked here on Windows: the bundle contains `lib/sqlite3.dll`
+  and reports SQLite 3.54.1.
+- **Fallback (no download allowed, or use the distro's SQLite):** add to
+  `pubspec.yaml`
+  `hooks: {user_defines: {sqlite3: {source: system}}}` and
+  `apt install libsqlite3-dev` (provides `libsqlite3.so`; the runtime-only
+  `libsqlite3-0` has just `libsqlite3.so.0`, which can be named with a full
+  path via `name: {linux: /usr/lib/aarch64-linux-gnu/libsqlite3.so.0}`).
+  Needs SQLite ≥ 3.27 for `backupTo` (`VACUUM INTO`); Ubuntu 20.04+ is fine.
+
+**Backup.** `tool/backup.sh [DB_PATH] [BACKUP_DIR]` (needs
+`apt install sqlite3`): online `.backup` to `rooms-<UTC stamp>.db`,
+`PRAGMA integrity_check`, gzip, delete local copies older than `KEEP_DAYS`
+(14), and upload with the `oci` CLI when `OCI_BUCKET` is set. Safe while the
+server runs. Cron, nightly:
+
+```
+17 3 * * * /opt/cardgame/tool/backup.sh >>/var/log/cardgame-backup.log 2>&1
+```
+
+**Restore.**
+
+```bash
+sudo systemctl stop cardgame                  # or: docker stop cardgame
+cd /var/lib/cardgame
+mv rooms.db rooms.db.broken; rm -f rooms.db-wal rooms.db-shm
+gunzip -c /var/backups/cardgame/rooms-20261204T031700Z.db.gz > rooms.db
+# (from Object Storage: oci os object get --bucket-name "$OCI_BUCKET" \
+#    --name rooms-....db.gz --file - | gunzip > rooms.db)
+sqlite3 rooms.db 'PRAGMA integrity_check;'    # must print: ok
+chown cardgame:cardgame rooms.db
+sudo systemctl start cardgame                 # boot reloads open rooms
+```
+
+Rooms resume at the state of the backup; moves after it are lost, and
+clients resync from the server's `state` on reconnect. Never copy only
+`rooms.db` from a running server without its `-wal` file; use the script.
+
+---
+
+## S2: transport (done)
+
+Files: `bin/server.dart`, `lib/src/net/server_app.dart` (**`buildServer`:
+the single wiring function**), `lib/src/net/socket_connection.dart`
+(RFC 6455 codec + `SocketConnection implements Outbox`),
+`lib/src/net/ws_handler.dart` (`WsEndpoint`, `ConnectionHandler`,
+`ServerLogger`), `lib/src/net/rate_limit.dart` (`NetLimits`, buckets,
+lockout), `lib/src/net/http_routes.dart` (`/ws`, `/healthz`, `/readyz`,
+else 404), `Dockerfile` (+ `Dockerfile.dockerignore`). Tests:
+`test/net/` (protocol, rate limits; helpers in `test/net/support.dart`:
+`TestServer`, `WsClient`, `WsPlayer`, `TcpProxy`, `RawWs`) and
+`test/integration/` (4 clients over real sockets: full matches + rematch,
+privacy scan via a send tap, forced drops through a TCP proxy, restart on
+a second server with the same store, shutdown).
+
+Decisions:
+- The server uses its own small WebSocket codec on the raw socket instead
+  of `dart:io` `WebSocket`, because `dart:io` refuses to send close code
+  1012 and buffers whole messages; this codec checks the frame header, so
+  an inbound message over `maxFrameBytes` is refused (1009) unbuffered.
+  No compression is negotiated. Test clients use `web_socket_channel`.
+- Close codes: 1009 oversize, 1003 binary, 1002 protocol error, 1007 bad
+  UTF-8, 4000 no/bad hello in `helloDeadline`, 4003 ping timeout (no
+  inbound frame for `pingTimeout`) and idle (authenticated, not in a room,
+  no non-ping message for `idleSocketClose`), 4008 rate-limit breaches /
+  too many sockets per IP / second hello, 4002 replaced (also the oldest
+  socket beyond 3 per uid), 1013 + `server_full` over `maxConnections`,
+  1012 + `serverRestarting{retryAfterMs:1000}` on shutdown.
+- Rate limits (§8.2) live in `NetLimits` (not `ServerConfig`), except
+  `createsPerUidPerHour`. Only breaches of the all-messages bucket count
+  toward the 4008 close. Failed joins = a `room_not_found` reply to a
+  `joinRoom`.
+- Client IP = first `X-Forwarded-For` entry when the peer is loopback or
+  `TRUST_PROXY=1` (Caddy in a separate container), else the TCP peer.
+- Shutdown (SIGTERM/SIGINT): stop listening and reading frames, wait for
+  each room to go idle (≤ 3 s), send `serverRestarting`, close 1012, let
+  rooms process the disconnects, close bots and store, exit.
+- Logs: one JSON line per event on stdout (`severity`, `msg`, `time`, ...);
+  uids hashed (sha256, 12 hex); no tokens or game state; `metrics` line
+  every 60 s (`sockets_open`, `rooms_open`).
+
+### Run locally
+
+```bash
+export PATH="$PATH:/c/src/flutter/bin"
+cd server
+STORE=memory AUTH_MODE=dev PORT=8080 dart run bin/server.dart
+# PowerShell: $env:STORE="memory"; $env:AUTH_MODE="dev"; $env:PORT="8080"; dart run bin/server.dart
+curl http://127.0.0.1:8080/healthz      # ok
+```
+
+- Android emulator: `ws://10.0.2.2:8080/ws` (the emulator's alias for the
+  PC's loopback); the app sends `token: "dev:<uid>"`.
+- Phone over USB: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ws`.
+- Docker (from the repo root): `docker build -f server/Dockerfile -t
+  cardgame-server .` then `docker run -p 8080:8080 -e STORE=memory -e
+  AUTH_MODE=dev cardgame-server`. On the Oracle ARM VM build on the VM (or
+  `docker buildx build --platform linux/arm64 ...`); Caddy terminates TLS
+  and proxies `wss://<domain>/ws` to `127.0.0.1:8080`.
+
+### Plugging in S3 / S4
+
+In `bin/server.dart`, pass them to `buildServer` (see the WIRING comment in
+`server_app.dart`): `store: SqliteRoomStore(config.sqlitePath)` (then
+`await app.registry.loadActiveRooms()` before `app.start()`), and
+`policyFactory: TimerPolicy.new` (+ start the sweeper on `app.registry`).
