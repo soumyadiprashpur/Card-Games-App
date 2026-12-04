@@ -3,7 +3,25 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶ NEWEST (2026-12-04 ~11:30 IST)
+## ▶▶▶▶▶▶ NEWEST (2026-12-04 afternoon)
+- **Pushed:**
+  - `cc50cf7` UI: app **172/172**; device check 9/9 on the previous build.
+  - `2f59b08` **server S1–S4 complete: 183/183**. S2: WebSocket transport and `buildServer()`. S3: TimerPolicy and Sweeper. S4: SqliteRoomStore and backup.sh.
+- **Running in parallel (separate folders):**
+  1. **Server integration** (owns `server/**`):
+     - RoomControl `broadcastState` / `autoMove` (Skip) / `reclaimAtBoundary`;
+     - wire SQLite, TimerPolicy and Sweeper into `buildServer`/bin;
+     - shutdown safety for restarts;
+     - an end-to-end socket test;
+     - Oracle deploy files (`server/tool/deploy/`) and `docs/friends/oracle-setup.md`.
+  2. **App A1** (owns `app/lib/src/ui|game|table`): a TableModel + MatchCommands abstraction with OfflineTableSource. All existing app tests must still pass.
+  3. **App online core** (owns `app/lib/src/online/**`, `app/test/online/**`, pubspec): protocol client models (compatibility-tested against the server package), RoomSocket with reconnect, identity store, OnlineRoomController, and tests against the real server running in-process.
+- **Next:**
+  1. A2–A4: friends hub, lobby, online table (OnlineTableSource adapting the online controller to TableModel).
+  2. Then emulator testing against the local server: `ws://10.0.2.2:8080/ws`.
+  3. Then Oracle deploy once the user sets up the VM.
+
+## ▶▶▶▶▶ (older) 2026-12-04 ~11:30 IST
 - **Pushed:**
   - `a0c42e0`: UI refix. App 161/161 twice; privacy chip fix; 360×640 and 740×336 layouts.
   - `eaff98e`: **server S1 foundation.** Server 86/86, engine 89/89. Privacy scan: 0 leaks in 17,826 messages.
