@@ -3,7 +3,18 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 ~04:30 IST)
+## ▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 morning)
+- **Pushed `baa513d`:** all fixes from the real emulator test, plus protocol additions.
+  - Tests: engine 92, server **195**, app **493** (twice), all green.
+  - The match result now shows before the lobby; own-turn countdown; relaunch goes to Home + Rejoin; flaky online tests fixed (10 straight passes, 4 under load).
+- **Running:** UI for the new fields: host-change banner, "Ready 2/4", Skip votes, `turnLimit` ring, room closing time, reconnect attempt countdown or "Can't reach the server", rematch votes. Also docs: hand pause 15 s.
+- **Next:**
+  1. Verify and push.
+  2. **Re-run the real emulator online match** with `tool/onlineqa/friend.dart` (see `docs/audit/online-e2e.md` for the scenario list) to confirm bugs 1–10 are fixed.
+  3. Then Oracle deploy, when the user is ready (`docs/friends/oracle-setup.md`).
+  4. Firebase sign-in once the app ID is chosen.
+
+## ▶▶▶▶▶▶▶▶▶ (older) 2026-12-05 ~04:30 IST
 - **First real online match on the emulator: mostly PASS.**
   - Report: `docs/audit/online-e2e.md`.
   - Tools: `tool/onlineqa/friend.dart` (headless friend client) and `s.ps1`.
