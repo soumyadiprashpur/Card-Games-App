@@ -1,0 +1,163 @@
+# Online client core (`lib/src/online/`)
+
+The client side of "Play with friends" (docs/friends/app.md §1, §4.2–4.6, §6).
+There are no screens here yet. The server is authoritative: the client never
+runs `Engine.apply` or `Engine.legalActions` online. It shows the latest
+`state` it received, and enables only what `state.legal` allows.
+
+| File | What |
+|---|---|
+| `protocol.dart` | Client models of protocol v1 (server.md §4): `ClientMessage` (`HelloMsg`, `CreateRoomMsg`, `JoinRoomMsg`, `SitMsg`, `SwapMsg`, `KickMsg`, `SetBotsMsg`, `ReadyMsg`, `StartMsg`, `ActionMsg`, `HandAckMsg`, `ReclaimSeatMsg`, `SkipVoteMsg`, `LeaveMsg`, `PingMsg`) and `ServerMessage` (`WelcomeMsg`, `RoomMsg`/`RoomSnapshot`/`RoomSeat`, `StateMsg`/`SeatStatus`/`RoomEvent`, `ActionResultMsg`, `ErrorMsg`, `PongMsg`, `KickedMsg`, `LeftMsg`, `RoomClosedMsg`, `ServerRestartingMsg`). Also `ErrorCode` (adds `unknown`), `friendlyError(code)` and `friendlyRoomClosed(reason)`, which give the app.md §6 texts. |
+| `room_socket.dart` | `RoomSocket` is the one WebSocket. It handles `hello`, reconnects, the heartbeat and close codes. It also defines `TokenSource`/`DevTokenSource`, `BackoffPolicy`, `ConnectionStatus` and `ServerCloseCodes`. |
+| `online_store.dart` | `OnlineIdentity` (guest uid + display name), `ActiveRoom` (resume record), `validateDisplayName`, `suggestedDisplayName`, and `OnlineStore` with two implementations: `FileOnlineStore` (atomic files) and `MemoryOnlineStore` (tests). |
+| `online_providers.dart` | Providers for the server URL, app version, store, identity, token source and socket factory. |
+| `online_room_controller.dart` | `OnlineRoomController` / `onlineRoomProvider`: lobby + match state and every command. |
+
+The app never imports `package:cardgame_server`. That package is a
+**dev_dependency**, and only `test/online/**` uses it:
+- `protocol_compat_test.dart` round-trips every message through the server's own codecs.
+- `online_room_test.dart` drives the real server in process.
+
+## Wiring (for `main.dart` / routes, later)
+
+```dart
+final online = FileOnlineStore(Directory('${docs.path}/online'));
+ProviderScope(overrides: [
+  onlineStoreProvider.overrideWithValue(online),
+  initialActiveRoomProvider.overrideWithValue(await loadInitialActiveRoom(online)),
+  // optional: onlineServerUrlProvider (default: --dart-define=SERVER_URL,
+  // else ws://10.0.2.2:8080/ws), onlineAppVersionProvider.
+], child: ...)
+```
+
+The files `identity.json` and `active_room.json` live in their own folder,
+separate from `FileLocalStore`'s records.
+
+- If `initialActiveRoomProvider` is non-null at start-up, open `/room/:code` and call `connect()`. The state shows `resuming: true` until the room arrives.
+- On app `resumed`, call `reconnectNow()`. After a long `paused`, call `disconnect()`.
+
+## `onlineRoomProvider` (Notifier<OnlineRoomState>)
+
+### State (`OnlineRoomState`, immutable)
+
+| Getter | Meaning |
+|---|---|
+| `connection` (`ConnectionStatus`) | `idle`, `connecting`, `online`, `reconnecting`, `replaced`, `upgradeRequired`, `authFailed` or `stopped`. Also `online` (bool), `reconnectAttempt` and `rtt`. |
+| `room` (`RoomSnapshot?`) | `code`, `roomId`, `status` (`lobby`/`playing`/`closed`), `seats[4]` (`kind` empty/human/bot, `name`, `playerId`, `ready`, `connected`, `botControlled`, `away`, `leftMatch`), `hostPlayerId`/`hostSeat`, `botDifficulty`, `youSeat`, `teamWins`, `matchNo`. |
+| `mySeat`, `isHost`, `inRoom`, `playing` | Shortcuts. |
+| `match` (`OnlineMatch?`) | `view` (`SeatView`, own seat only), `stateVersion`, `legal` (raw), `turnSeat`, `turnDeadline` (server ms), `pauseUntil`, `canSkip`, `skip`, `seats` (`SeatStatus`), `events` (this version's public events), `lastEvent`, `previousView` (the view one version earlier, for the collect animation), `completedTrick`, `matchOver`. It is kept after the match ends, so the results can still show. It is cleared when you leave the room. |
+| `legal` | **Use this.** It is empty while `inputLocked`. |
+| `inputLocked` | True when not online, a move is pending, `collecting` is set, your seat is bot-controlled, or the server sent no legal moves. |
+| `pending` (`PendingAction?`) | The move waiting for its answer: `actionId`, `expectedVersion`, `move`, `resends`, `accepted`. Use it to lift the card or show a spinner. |
+| `busy` | `pending != null` or a lobby request in flight (`requestsInFlight`). |
+| `handToAck` | The hand number whose result should show. `ackHand()` clears it. |
+| `collecting` | The trick-collection hold (see below). |
+| `names` | Per seat: the player's name, "Bot", or null for an empty seat. |
+| `connected` | Per seat (bots count as connected). |
+| `botForPlayer(seat)` | The human's name when a bot plays their seat ("Bot · for Rahul"), else null. |
+| `mySeatBotControlled` | Show the "I'm back" banner, which calls `reclaimSeat()`. |
+| `turnDeadlineLocal` | The deadline in local epoch ms, corrected by `clockOffsetMs`, for the turn ring. |
+| `error` / `errorCode` | A sticky friendly error, e.g. upgrade required. `clearError()` clears it. |
+| `notice` | A soft toast, e.g. "The table changed. Try again." or "Still waiting for the server…". `clearNotice()` clears it. |
+| `exit` (`RoomExit?`) | Navigate away when this is set. It has `kind` (`left`, `kicked`, `closed`, `replaced`, `upgradeRequired` or `authFailed`) and a friendly `message`. `clearExit()` clears it. |
+| `resuming` | Rejoining a saved room. |
+| `uid` | Own uid, from `welcome`. |
+
+### Commands (`ref.read(onlineRoomProvider.notifier)`)
+
+All of these return `Future<String?>`: `null` on success, otherwise the
+friendly text to show inline.
+
+- `connect()` opens the socket and resumes the saved room if there is one.
+- `createRoom(BotDifficulty, {seat})`
+- `joinRoom(code, {seat})` accepts `"482 913"`. It checks the format first, and a wrong code gives "No room with code … Check the code."
+- `sit(seat)`
+- `swap(a, b)`
+- `kick(seat)` (host only)
+- `setBots(d)`
+- `setReady(bool)`
+- `start()` (host only)
+- `rematch()`, which sends `ready{true}` after a match
+- `reclaimSeat()`
+- `leave()` always ends out of the room and clears `ActiveRoom`.
+- `play(Move)`: see "Moves" below.
+
+These do not return a result:
+- `ackHand()`
+- `skipVote(bool)`
+- `retry()` resends the pending move now, or reconnects.
+- `reconnectNow()`
+- `disconnect()`
+- `setCollecting(bool)`
+- `clearError()`, `clearNotice()`, `clearExit()`
+- `holdAfterTrick` (a field: see "Trick collection" below)
+
+### Moves (authoritative)
+
+`play(move)` checks that you are online, nothing is pending, you are not
+collecting, your seat is human-controlled, and `move ∈ match.legal`. Then it:
+
+1. Creates `PendingAction` with a UUID v4 `actionId` and `expectedVersion = stateVersion`, and sends `action`.
+2. Resends with the **same** `actionId` every 5 s while online, up to 3 times. After that it sets the notice "Still waiting for the server…" and keeps the move pending.
+3. After a reconnect (`welcome`), resends the same `actionId`. The server dedupes it, so a move is never applied twice. If the resync `state` already has a newer version, the move is dropped from pending.
+4. Handles the answers:
+   - `accepted`: the future completes with `null`. Input stays locked until the `state` with the new version arrives.
+   - `stale_version`: the future completes with "The table changed. Try again." and sets `notice`. The following `state` refreshes the view.
+   - Another rejection: the future completes with the friendly reason.
+   - A retryable rejection (`storage_unavailable`): the move stays pending and is resent.
+   - Any `state` newer than `expectedVersion` also clears the pending move. That covers races with a bot or a timeout.
+
+Incoming `state`s older than the current version of the same match are
+ignored. A new match (a rematch) is accepted even though its version number
+is lower.
+
+### Trick collection (`collecting`)
+
+While `collecting` is true, incoming `state`, `room` and `actionResult`
+messages are queued. `setCollecting(false)` applies them in order.
+
+With `holdAfterTrick = true`, the controller sets `collecting` itself right
+after applying a state whose events contain `trickWon`. Its `previousView`
+still shows the full trick. Messages then queue until the UI calls
+`setCollecting(false)` after the animation (offline: `trickPauseProvider`,
+950 ms). Each queued state is applied one version at a time. Whenever the
+version went up by exactly one, `previousView` holds the view before it.
+**The adapter must clear `collecting` after each hold, or the table
+freezes.**
+
+### Mapping to the A1 `TableModel` / `MatchCommands`
+
+| TableModel | From `OnlineRoomState` |
+|---|---|
+| `view` | `match.view`, or a presentation built from `match.previousView` + `match.lastEvent` while `collecting` |
+| `legal` | `legal` |
+| `collecting` | `collecting` |
+| `labels` | `mySeat` + `names` ("You" for `mySeat`) |
+| `subtitle` | `'Room ${room.code}'` |
+| `busy` / `error` | `busy` / `error ?? notice` |
+| names, connection per seat | `names`, `connected`, plus `connection` for the header dot |
+| `turnDeadline` | `turnDeadlineLocal` |
+| `botForPlayer` | `botForPlayer(seat)` |
+| awaiting hand ack / match over | `handToAck != null` / `match.matchOver` |
+
+| MatchCommands | Controller |
+|---|---|
+| `play(move)` | `play(move)` |
+| `ackHand()` | `ackHand()` |
+| `skip()` | `skipVote(true)` |
+| `retry()` | `retry()` |
+| `clearError()` | `clearError(); clearNotice()` |
+| `leave()` | `leave()` (or `rematch()` after the match) |
+
+## RoomSocket
+
+- **Hello:** every (re)connect sends `hello{protocol:1, token, appVersion, name, roomId?, lastVersion?}`. The token comes from `TokenSource.token()`: `DevTokenSource` → `dev:<uid>` today, Firebase later. The hello has request id `"hello"`, so an `error` answering it carries `re: "hello"`.
+- **Backoff:** 0.5 s doubling to a 15 s cap, ±30 % jitter. It resets on `welcome`. `serverRestarting{retryAfterMs}` sets the next delay instead.
+- **Heartbeat:** a `ping` every 10 s. Two unanswered pings force a reconnect. Pongs give `rtt` and `clockOffsetMs`.
+- **Close codes:**
+  - 4002 (replaced, another device) is terminal: no reconnect.
+  - 1012 (restart), 4001 (room moved, retried from a short delay), 4000, 4003, 4008 and others reconnect with backoff.
+- **Errors answering the hello:**
+  - `upgrade_required` → `upgradeRequired`, which is terminal. `minAppVersion` is set.
+  - `unauthenticated` / `token_expired` → one retry with `token(refresh: true)`, then `authFailed`.
+- **Test hooks** (`@visibleForTesting`): `debugOnFrame`, `debugOutbound` (rewrite or drop a send) and `debugDropInbound`.

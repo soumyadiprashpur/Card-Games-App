@@ -40,6 +40,8 @@ dependencies:
   path_provider: ^2.1.6
   engine_29:
     path: ../packages/engine_29
+  web_socket_channel: ^3.0.3
+  uuid: ^4.6.0
 
 dev_dependencies:
   flutter_test:
@@ -51,6 +53,18 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  # Tests only (protocol compatibility + in-process server). The app must
+  # never import it.
+  cardgame_server:
+    path: ../server
+
+# The dev-only server package depends on sqlite3, whose build hook would
+# otherwise bundle libsqlite3.so into the APK. The app never uses SQLite, so
+# point the hook at the system library (nothing is bundled).
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
