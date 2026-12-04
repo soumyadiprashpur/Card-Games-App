@@ -140,12 +140,10 @@ bool resultRevealForced(HandResult r, [List<GameAction> log = const []]) {
   return false;
 }
 
-/// The trump line of the hand result panel.
-String trumpResultText(
-  HandResult r,
-  int human, [
-  List<GameAction> log = const [],
-]) {
+/// The trump line of the hand result panel. [revealForced]: whether trump
+/// came from the bidder's forced 7th-card play (defaults to
+/// [resultRevealForced] without a move log).
+String trumpResultText(HandResult r, int human, {bool? revealForced}) {
   final choice = r.trumpChoice;
   final String what;
   if (choice == TrumpChoice.joker) {
@@ -161,7 +159,7 @@ String trumpResultText(
   final by = r.revealedBy;
   final who = by == null ? '' : ' by ${seatRef(by, human)}';
   final when = r.revealTrick == null ? '' : ' in trick ${r.revealTrick}';
-  if (resultRevealForced(r, log)) {
+  if (revealForced ?? resultRevealForced(r)) {
     return '$what · 7th card played$who$when';
   }
   return '$what · revealed$who$when';

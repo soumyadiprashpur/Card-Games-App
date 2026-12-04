@@ -3,10 +3,9 @@ import 'dart:math' as math;
 
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
-import '../game/game_controller.dart';
+import '../table/table_source.dart';
 import 'bid_controls.dart';
 import 'felt_layout.dart';
 import 'hand_view.dart';
@@ -38,7 +37,7 @@ class TableScreen extends ConsumerStatefulWidget {
 
 class _TableScreenState extends ConsumerState<TableScreen> {
   /// The finished-hand table shown during [lastTrickRevealHold].
-  MatchState? _held;
+  SeatView? _held;
 
   /// Keeps the trump picker (and its selection) when the phone rotates and
   /// the table switches between the portrait and landscape layouts.
@@ -51,15 +50,14 @@ class _TableScreenState extends ConsumerState<TableScreen> {
     super.dispose();
   }
 
-  void _onSession(GameSession? prev, GameSession next) {
-    final was = prev?.collectingState;
-    final m = next.match;
-    if (was == null || next.collectingState != null || m == null) return;
-    final r = m.state.lastHandResult;
-    if (!m.awaitingHandAck || r == null || r.handNumber != was.handNumber) {
+  void _onModel(TableModel? prev, TableModel next) {
+    final was = prev != null && prev.collecting ? prev.view : null;
+    final r = next.view?.lastHandResult;
+    if (was == null || next.collecting || next.view == null) return;
+    if (!next.awaitingHandAck || r == null || r.handNumber != was.handNumber) {
       return;
     }
-    if (r.revealTrick != 8 || !resultRevealForced(r, m.log)) return;
+    if (r.revealTrick != 8 || !next.handResultRevealForced) return;
     _holdTimer?.cancel();
     setState(() => _held = was);
     _holdTimer = Timer(lastTrickRevealHold, () {
@@ -69,19 +67,19 @@ class _TableScreenState extends ConsumerState<TableScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(gameProvider, _onSession);
-    final session = ref.watch(gameProvider);
-    final m = session.match;
-    if (m == null) {
+    ref.listen(tableModelProvider, _onModel);
+    final model = ref.watch(tableModelProvider);
+    if (model.view == null) {
       return Scaffold(
         body: SafeArea(
           child: Column(
             children: [
-              ErrorBanner(session: session),
+              ErrorBanner(error: model.error),
               Expanded(
                 child: Center(
                   child: FilledButton(
-                    onPressed: () => context.go('/'),
+                    onPressed: () =>
+                        ref.read(matchCommandsProvider).leave(context),
                     child: const Text('Home'),
                   ),
                 ),
@@ -91,20 +89,14 @@ class _TableScreenState extends ConsumerState<TableScreen> {
         ),
       );
     }
-    final held = _held != null && m.awaitingHandAck ? _held : null;
-    final shown = session.collectingState ?? held;
-    final view = Engine.viewFor(shown ?? m.state, m.humanSeat);
-    final ctx = TableCtx(
-      m: m,
-      view: view,
-      busy: session.busy,
-      collecting: shown != null,
-    );
+    final held = _held != null && model.awaitingHandAck ? _held : null;
+    final ctx = TableCtx(model, held: held);
+    final view = ctx.view;
     final Widget body;
-    if (shown == null && m.awaitingHandAck) {
-      body = HandResultPanel(m: m);
-    } else if (shown == null && m.state.phase == Phase.matchEnd) {
-      body = MatchResultPanel(m: m);
+    if (!ctx.collecting && model.awaitingHandAck) {
+      body = HandResultPanel(model: model);
+    } else if (held == null && model.matchOver) {
+      body = MatchResultPanel(model: model);
     } else {
       body = LayoutBuilder(
         builder: (context, box) {
@@ -124,7 +116,7 @@ class _TableScreenState extends ConsumerState<TableScreen> {
                     ),
               RevealBanner(
                 view: view,
-                human: m.humanSeat,
+                human: ctx.human,
                 // Over the score bar, so it never hides trick cards or
                 // seats (the trump chip there says the same thing).
                 alignment: Alignment.topCenter,
@@ -140,7 +132,7 @@ class _TableScreenState extends ConsumerState<TableScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            ErrorBanner(session: session),
+            ErrorBanner(error: model.error),
             Expanded(child: body),
           ],
         ),
@@ -152,12 +144,12 @@ class _TableScreenState extends ConsumerState<TableScreen> {
 /// "Something went wrong" with a Retry button, while the controller reports
 /// an error (a failed save or bot move).
 class ErrorBanner extends ConsumerWidget {
-  const ErrorBanner({super.key, required this.session});
-  final GameSession session;
+  const ErrorBanner({super.key, required this.error});
+  final String? error;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final error = session.error;
+    final error = this.error;
     if (error == null) return const SizedBox.shrink();
     return Material(
       color: Royal.cream,
@@ -185,7 +177,7 @@ class ErrorBanner extends ConsumerWidget {
                 backgroundColor: Royal.velvetDark,
                 foregroundColor: Royal.gold,
               ),
-              onPressed: () => ref.read(gameProvider.notifier).retry(),
+              onPressed: () => ref.read(matchCommandsProvider).retry(),
               child: const Text('Retry'),
             ),
           ],

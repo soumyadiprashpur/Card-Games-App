@@ -73,6 +73,11 @@ class SeatPlate extends StatelessWidget {
     final passed = v.phase == Phase.auction && v.passed[seat];
     final size = compact ? 34.0 : 42.0;
     final showCount = !(v.phase == Phase.auction && v.handCounts[seat] == 0);
+    // Online only (all null/false offline, which draws exactly as before).
+    final online = ctx.online?.seat(seat);
+    final botFor = online != null && online.botControlled;
+    final role = ctx.labels.role(seat);
+    final deadline = onTurn && !botFor ? ctx.online?.turnDeadline : null;
 
     // Room on the left for the card-count badge so it never sits off the
     // edge of the felt (the felt's padding covers its top).
@@ -170,6 +175,19 @@ class SeatPlate extends StatelessWidget {
               ),
             ),
           ),
+        if (deadline != null)
+          Positioned.fill(
+            child: TurnDeadlineRing(
+              deadline: deadline,
+              limit: ctx.online?.turnLimit,
+            ),
+          ),
+        if (online != null)
+          Positioned(
+            right: -2,
+            top: -2,
+            child: _SeatDot(connected: online.connected && !botFor),
+          ),
       ],
     );
 
@@ -190,12 +208,29 @@ class SeatPlate extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: onTurn ? Royal.velvetDark : Colors.white,
+          color: onTurn
+              ? Royal.velvetDark
+              : (botFor ? Royal.textMuted : Colors.white),
           fontWeight: FontWeight.w800,
           fontSize: 14,
         ),
       ),
     );
+    // Under a real name: who is playing it, or the seat's role.
+    final caption = botFor ? 'Bot · for $name' : role;
+    final captionText = caption == null
+        ? null
+        : Text(
+            caption,
+            key: ValueKey('plate-caption-$seat'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Royal.textSoft,
+              fontWeight: FontWeight.w700,
+              fontSize: 11,
+            ),
+          );
 
     Widget? extra;
     if (v.phase == Phase.auction) {
@@ -218,6 +253,7 @@ class SeatPlate extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 tag,
+                ?captionText,
                 if (extra != null)
                   Padding(padding: const EdgeInsets.only(top: 1), child: extra),
               ],
@@ -232,6 +268,7 @@ class SeatPlate extends StatelessWidget {
           paddedAvatar,
           const SizedBox(height: 3),
           tag,
+          ?captionText,
           if (extra != null)
             Padding(padding: const EdgeInsets.only(top: 2), child: extra),
         ],
@@ -239,6 +276,8 @@ class SeatPlate extends StatelessWidget {
     }
     final facts = [
       name,
+      ?caption,
+      if (online != null && !online.connected) 'disconnected',
       if (showCount) cardsText(v.handCounts[seat]),
       if (v.dealer == seat) 'dealer',
       if (v.phase != Phase.auction && v.bidder == seat && v.bid != null)
@@ -302,4 +341,56 @@ class _BidBadge extends StatelessWidget {
       );
     },
   );
+}
+
+/// Online only: a small dot on the avatar, green while the player is
+/// connected, grey while away or replaced by a bot (app.md §3.4).
+class _SeatDot extends StatelessWidget {
+  const _SeatDot({required this.connected});
+  final bool connected;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 10,
+    height: 10,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: connected ? const Color(0xFF4CC26A) : Royal.textMuted,
+      border: Border.all(color: Royal.velvetDark, width: 1.5),
+    ),
+  );
+}
+
+/// Online only: a gold ring around the on-turn human's avatar showing the
+/// time left until [deadline] (red for the last 5 s). Cosmetic: only the
+/// server decides timeouts (app.md §3.3).
+///
+/// A placeholder: it is drawn from the time at build and does not animate
+/// on its own yet; the online table (step B7) will drive it.
+class TurnDeadlineRing extends StatelessWidget {
+  const TurnDeadlineRing({super.key, required this.deadline, this.limit});
+
+  /// When the turn ends, on the local clock.
+  final DateTime deadline;
+
+  /// The full turn time, for the fraction left (a full ring if unknown).
+  final Duration? limit;
+
+  @override
+  Widget build(BuildContext context) {
+    final left = deadline.difference(DateTime.now());
+    final total = limit;
+    final fraction = total == null || total <= Duration.zero
+        ? 1.0
+        : (left.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+    return IgnorePointer(
+      child: CircularProgressIndicator(
+        key: const ValueKey('turn-ring'),
+        value: fraction,
+        strokeWidth: 3,
+        color: left.inSeconds < 5 ? Colors.redAccent : Royal.gold,
+        backgroundColor: Colors.transparent,
+      ),
+    );
+  }
 }

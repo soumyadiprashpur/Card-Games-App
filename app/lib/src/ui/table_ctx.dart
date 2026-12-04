@@ -2,28 +2,28 @@ import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
-import '../game/game_controller.dart';
-import '../persistence/saved_match.dart';
-import 'table_text.dart';
+import '../table/table_source.dart';
 
-/// Everything the table widgets need, computed once per build.
+/// Everything the table widgets need, computed once per build from the
+/// route's [TableModel] (never from the full match state).
 class TableCtx {
-  TableCtx({
-    required this.m,
-    required this.view,
-    required this.busy,
-    this.collecting = false,
-  }) : legal = (!collecting && view.turn == m.humanSeat && !m.awaitingHandAck)
-           ? Engine.legalActions(m.state, m.humanSeat)
-           : const [];
+  /// [held] replaces the model's view while the table keeps the finished
+  /// last trick up after the hand ended (see `lastTrickRevealHold`); it is
+  /// drawn like a trick collection.
+  TableCtx(this.model, {SeatView? held})
+    : view = held ?? model.view!,
+      collecting = held != null || model.collecting,
+      legal = held != null ? const [] : model.legal;
 
-  final SavedMatch m;
+  final TableModel model;
   final SeatView view;
-  final bool busy;
   final bool collecting;
   final List<Move> legal;
 
-  int get human => m.humanSeat;
+  bool get busy => model.busy;
+  int get human => view.seat;
+  SeatLabels get labels => model.labels;
+  OnlineExtras? get online => model.online;
   bool get myTurn => legal.isNotEmpty;
   bool get choosingTrump => myTurn && view.phase == Phase.trumpSelect;
   bool get iAmBidder => view.bidder == human;
@@ -43,19 +43,19 @@ class TableCtx {
 
   /// The seat whose turn it is, unless a hand result is waiting.
   int? get activeSeat =>
-      collecting || m.awaitingHandAck || view.phase == Phase.matchEnd
+      collecting || model.awaitingHandAck || view.phase == Phase.matchEnd
       ? null
       : view.turn;
 
   int get trickNumber =>
       collecting ? view.completedTricks.length : view.trickNumber;
 
-  String name(int seat) => seatName(seat, human);
+  String name(int seat) => labels.name(seat);
 }
 
 /// Sends a human move; shows why if it was refused.
 Future<void> sendMove(BuildContext context, WidgetRef ref, Move move) async {
-  final err = await ref.read(gameProvider.notifier).play(move);
+  final err = await ref.read(matchCommandsProvider).play(move);
   if (err != null && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
   }

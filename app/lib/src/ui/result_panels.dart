@@ -1,10 +1,8 @@
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
-import '../game/game_controller.dart';
-import '../persistence/saved_match.dart';
+import '../table/table_source.dart';
 import 'six_score.dart';
 import 'suit_text.dart';
 import 'table_text.dart';
@@ -94,15 +92,18 @@ class _ResultOverlayState extends State<ResultOverlay> {
   }
 }
 
+/// The result of the hand that just ended (from [TableModel.view]'s
+/// `lastHandResult`), with Continue.
 class HandResultPanel extends ConsumerWidget {
-  const HandResultPanel({super.key, required this.m});
-  final SavedMatch m;
+  const HandResultPanel({super.key, required this.model});
+  final TableModel model;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final busy = ref.watch(gameProvider.select((session) => session.busy));
-    final r = m.state.lastHandResult!;
-    final h = m.humanSeat;
+    final busy = model.busy;
+    final view = model.view!;
+    final r = view.lastHandResult!;
+    final h = view.seat;
     final my = Seats.team(h);
     final lines = <String>[];
     String title;
@@ -138,7 +139,7 @@ class HandResultPanel extends ConsumerWidget {
         FilledButton(
           onPressed: busy
               ? null
-              : () => ref.read(gameProvider.notifier).acknowledgeHand(),
+              : () => ref.read(matchCommandsProvider).acknowledgeHand(),
           child: const Text('Continue'),
         ),
       ],
@@ -156,7 +157,7 @@ class HandResultPanel extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: SuitText(
-                trumpResultText(r, h, m.log),
+                trumpResultText(r, h, revealForced: model.handResultRevealForced),
                 style: const TextStyle(
                   color: Royal.gold,
                   fontWeight: FontWeight.w800,
@@ -192,24 +193,29 @@ class HandResultPanel extends ConsumerWidget {
   }
 }
 
+/// The final result of the match, with Play again and Home.
 class MatchResultPanel extends ConsumerWidget {
-  const MatchResultPanel({super.key, required this.m});
-  final SavedMatch m;
+  const MatchResultPanel({super.key, required this.model});
+  final TableModel model;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final busy = ref.watch(gameProvider.select((session) => session.busy));
-    final my = Seats.team(m.humanSeat);
-    final won = m.state.winnerTeam == my;
+    final busy = model.busy;
+    final view = model.view!;
+    final my = Seats.team(view.seat);
+    final won = view.winnerTeam == my;
     return ResultOverlay(
       actions: [
         FilledButton(
           onPressed: busy
               ? null
-              : () => ref.read(gameProvider.notifier).newMatch(m.difficulty),
+              : () => ref.read(matchCommandsProvider).playAgain(),
           child: const Text('Play again'),
         ),
-        TextButton(onPressed: () => context.go('/'), child: const Text('Home')),
+        TextButton(
+          onPressed: () => ref.read(matchCommandsProvider).leave(context),
+          child: const Text('Home'),
+        ),
       ],
       body: Column(
         mainAxisSize: MainAxisSize.min,
@@ -230,11 +236,11 @@ class MatchResultPanel extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Flexible(
-                child: SixScore(score: m.state.scores[my], label: 'Your team'),
+                child: SixScore(score: view.scores[my], label: 'Your team'),
               ),
               Flexible(
                 child: SixScore(
-                  score: m.state.scores[1 - my],
+                  score: view.scores[1 - my],
                   label: 'Opponents',
                   alignEnd: true,
                 ),

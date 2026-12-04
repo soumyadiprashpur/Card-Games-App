@@ -1,8 +1,9 @@
 import 'package:engine_29/engine_29.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
-import '../persistence/saved_match.dart';
+import '../table/table_source.dart';
 import 'six_score.dart';
 import 'table_ctx.dart';
 import 'table_text.dart';
@@ -111,16 +112,19 @@ class _HandLine extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          'Hand ${v.handNumber} · ${ctx.m.difficulty.label} bots',
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Royal.textSoft,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
+        _withConnection(
+          Text(
+            'Hand ${v.handNumber} · ${ctx.model.subtitle}',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Royal.textSoft,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
           ),
+          ctx.online?.connection,
         ),
         if (withWarning) _MatchPointLine(ctx: ctx),
       ],
@@ -128,11 +132,61 @@ class _HandLine extends StatelessWidget {
   }
 }
 
-IconButton _homeButton(BuildContext context) => IconButton(
-  icon: const Icon(Icons.home, color: Royal.gold),
-  tooltip: 'Home',
-  onPressed: () => context.go('/'),
-);
+/// Online only: the hand line followed by the connection dot (app.md
+/// §3.1). Offline ([status] null) the line is returned unchanged.
+Widget _withConnection(Widget line, ConnectionStatus? status) {
+  if (status == null) return line;
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(child: line),
+      const SizedBox(width: 4),
+      ConnectionDot(status: status),
+    ],
+  );
+}
+
+/// A small dot for my connection: green online, amber slow or
+/// reconnecting, grey with no internet. Its label is read out.
+class ConnectionDot extends StatelessWidget {
+  const ConnectionDot({super.key, required this.status});
+  final ConnectionStatus status;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('connection-dot'),
+    label: status.label,
+    child: Tooltip(
+      message: status.label,
+      child: Container(
+        width: 9,
+        height: 9,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: switch (status) {
+            ConnectionStatus.online => const Color(0xFF4CC26A),
+            ConnectionStatus.slow ||
+            ConnectionStatus.reconnecting => const Color(0xFFF0B429),
+            ConnectionStatus.offline => Royal.textMuted,
+          },
+          border: Border.all(color: Royal.velvetDark),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Home (offline) or leave (online): [MatchCommands.leave].
+class _HomeButton extends ConsumerWidget {
+  const _HomeButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+    icon: const Icon(Icons.home, color: Royal.gold),
+    tooltip: 'Home',
+    onPressed: () => ref.read(matchCommandsProvider).leave(context),
+  );
+}
 
 IconButton _rulesButton(BuildContext context) => IconButton(
   icon: const Icon(Icons.menu_book, color: Royal.gold),
@@ -160,7 +214,7 @@ class TableHeader extends StatelessWidget {
         children: [
           Row(
             children: [
-              _homeButton(context),
+              const _HomeButton(),
               _TeamPoints(label: 'US', points: handPoints(v, my)),
               const SizedBox(width: 6),
               Expanded(
@@ -231,7 +285,7 @@ class TableScoreBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
         children: [
-          _homeButton(context),
+          const _HomeButton(),
           SixScore(score: v.scores[my], label: 'Score', team: 'Us', width: 16),
           const SizedBox(width: 10),
           _TeamPoints(

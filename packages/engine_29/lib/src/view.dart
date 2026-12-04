@@ -1,5 +1,7 @@
 import 'card.dart';
+import 'engine.dart' show trickWinnerIndex;
 import 'state.dart';
+
 
 /// Everything one seat is allowed to know. Bots receive only this, and in
 /// online play this (plus legal actions and the version) is all a client
@@ -217,6 +219,131 @@ class SeatView {
       winnerTeam: j['winnerTeam'] as int?,
     );
   }
+
+  /// The view to draw while a just-completed trick is collected, built only
+  /// from views (an online client never has the full state).
+  ///
+  /// [prev] is this seat's view before the 4th card of a trick was played
+  /// (its `currentTrick` has 3 cards), [next] the view after it, and [last]
+  /// the 4th card. When the engine dealt the next hand as part of scoring,
+  /// the finished trick is recreated from [prev] plus
+  /// `next.lastHandResult` (winner, points and a forced 7th-card reveal).
+  ///
+  /// Equal (by [toJson]) to `Engine.viewFor(trickCollectionState(before,
+  /// after, last.seat, last.card), seat)`, which is what the offline game
+  /// shows, so both animate the same way.
+  factory SeatView.presentCompletedTrick(
+      SeatView prev, SeatView next, PlayedCard last) {
+    if (prev.handNumber == next.handNumber) {
+      return next.phase == Phase.play ? next : next._withPhase(Phase.play);
+    }
+    final result = next.lastHandResult!;
+    final cards = [...prev.currentTrick, last];
+    final trump = result.trumpRevealed ? result.trumpSuit : null;
+    final winner = cards[trickWinnerIndex(
+            [for (final play in cards) play.card],
+            activeTrump: trump)]
+        .seat;
+    final forced = !prev.trumpRevealed && result.trumpRevealed;
+    final revealed = result.trumpRevealed;
+    final isBidder = prev.seat == prev.bidder;
+    // Known to this seat before, or public now.
+    final knew = isBidder || prev.trumpRevealed;
+    return SeatView._(
+      seat: prev.seat,
+      stateVersion: next.stateVersion,
+      phase: prev.phase,
+      handNumber: prev.handNumber,
+      dealer: prev.dealer,
+      turn: null,
+      scores: prev.scores,
+      myHand: const [],
+      // Every hand is empty (this was the last trick: only [last.seat] still
+      // held a card); other seats still count a 7th card left face down.
+      handCounts: List.unmodifiable([
+        for (var other = 0; other < prev.handCounts.length; other++)
+          forced ? 0 : prev.handCounts[other] - (other == last.seat ? 1 : 0),
+      ]),
+      auction: prev.auction,
+      passed: prev.passed,
+      highBid: prev.highBid,
+      highBidder: prev.highBidder,
+      auctionHolder: prev.auctionHolder,
+      auctionChallenger: prev.auctionChallenger,
+      bidder: prev.bidder,
+      bid: prev.bid,
+      trumpChoice: knew
+          ? prev.trumpChoice
+          : (revealed ? result.trumpChoice : null),
+      hasFaceDownCard: prev.hasFaceDownCard && !forced,
+      myFaceDownCard: forced ? null : prev.myFaceDownCard,
+      trumpSuit:
+          knew ? prev.trumpSuit : (revealed ? result.trumpSuit : null),
+      trumpRevealed: revealed,
+      revealedTrumpCard: forced ? last.card : prev.revealedTrumpCard,
+      revealedBy: forced ? last.seat : prev.revealedBy,
+      revealTrick: forced ? prev.trickNumber : prev.revealTrick,
+      revealForced: forced || prev.revealForced,
+      multiplier: prev.multiplier,
+      doubledBy: prev.doubledBy,
+      redoubledBy: prev.redoubledBy,
+      trickNumber: prev.trickNumber,
+      currentTrick: const [],
+      completedTricks: List.unmodifiable([
+        ...prev.completedTricks,
+        CompletedTrick(
+          cards: cards,
+          winner: winner,
+          points: cards.fold(0, (sum, play) => sum + play.card.points),
+        ),
+      ]),
+      cardPoints: result.cardPoints!,
+      mustPlayTrump: false,
+      pairClaimedBy: prev.pairClaimedBy,
+      lastHandResult: prev.lastHandResult,
+      winnerTeam: prev.winnerTeam,
+    );
+  }
+
+  SeatView _withPhase(Phase phase) => SeatView._(
+        seat: seat,
+        stateVersion: stateVersion,
+        phase: phase,
+        handNumber: handNumber,
+        dealer: dealer,
+        turn: turn,
+        scores: scores,
+        myHand: myHand,
+        handCounts: handCounts,
+        auction: auction,
+        passed: passed,
+        highBid: highBid,
+        highBidder: highBidder,
+        auctionHolder: auctionHolder,
+        auctionChallenger: auctionChallenger,
+        bidder: bidder,
+        bid: bid,
+        trumpChoice: trumpChoice,
+        hasFaceDownCard: hasFaceDownCard,
+        myFaceDownCard: myFaceDownCard,
+        trumpSuit: trumpSuit,
+        trumpRevealed: trumpRevealed,
+        revealedTrumpCard: revealedTrumpCard,
+        revealedBy: revealedBy,
+        revealTrick: revealTrick,
+        revealForced: revealForced,
+        multiplier: multiplier,
+        doubledBy: doubledBy,
+        redoubledBy: redoubledBy,
+        trickNumber: trickNumber,
+        currentTrick: currentTrick,
+        completedTricks: completedTricks,
+        cardPoints: cardPoints,
+        mustPlayTrump: mustPlayTrump,
+        pairClaimedBy: pairClaimedBy,
+        lastHandResult: lastHandResult,
+        winnerTeam: winnerTeam,
+      );
 
   Map<String, Object?> toJson() => {
         'seat': seat,

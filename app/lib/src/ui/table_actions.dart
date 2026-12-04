@@ -2,7 +2,7 @@ import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
-import '../game/game_controller.dart';
+import '../table/table_source.dart';
 import 'last_trick.dart';
 import 'table_ctx.dart';
 import 'table_text.dart';
@@ -348,9 +348,10 @@ Widget _skipButton(
   bool compact = false,
   double height = 48,
 }) {
-  final ctrl = ref.read(gameProvider.notifier);
-  final can = ctrl.canSkip;
-  final skip = can && !ctx.busy ? () => ctrl.skipToHandEnd() : null;
+  final can = ctx.model.canSkip;
+  final skip = can && !ctx.busy
+      ? () => ref.read(matchCommandsProvider).skip()
+      : null;
   const label = Text('Skip', maxLines: 1, softWrap: false);
   return Tooltip(
     message: skipReason(ctx, can),

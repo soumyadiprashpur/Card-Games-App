@@ -380,7 +380,7 @@ class GameController extends Notifier<GameSession> {
             pause > Duration.zero &&
             move is PlayCardMove &&
             m.state.currentTrick.length == 3
-        ? _collectionState(m.state, next.state, action.seat, move.card)
+        ? trickCollectionState(m.state, next.state, action.seat, move.card)
         : null;
     state = GameSession(
       match: next,
@@ -403,52 +403,6 @@ class GameController extends Notifier<GameSession> {
       }
     }
     return null;
-  }
-
-  /// The engine deals the next hand as part of scoring. Recreate the final
-  /// public trick for the animation when it is gone from that saved state.
-  MatchState _collectionState(
-    MatchState before,
-    MatchState after,
-    int seat,
-    Card card,
-  ) {
-    if (before.handNumber == after.handNumber) {
-      return after.phase == Phase.play
-          ? after
-          : (after.toDraft()..phase = Phase.play).build();
-    }
-    final result = after.lastHandResult!;
-    final cards = [...before.currentTrick, PlayedCard(seat, card)];
-    final winner =
-        cards[trickWinnerIndex([
-              for (final play in cards) play.card,
-            ], activeTrump: result.trumpRevealed ? result.trumpSuit : null)]
-            .seat;
-    final forcedReveal = !before.trumpRevealed && result.trumpRevealed;
-    final presentation = before.toDraft()
-      ..stateVersion = after.stateVersion
-      ..turn = null
-      ..hands = [[], [], [], []]
-      ..currentTrick = []
-      ..completedTricks.add(
-        CompletedTrick(
-          cards: cards,
-          winner: winner,
-          points: cards.fold(0, (sum, play) => sum + play.card.points),
-        ),
-      )
-      ..trumpRevealed = result.trumpRevealed
-      ..cardPoints = result.cardPoints!;
-    if (forcedReveal) {
-      presentation
-        ..faceDown = null
-        ..revealedTrumpCard = card
-        ..revealedBy = seat
-        ..revealTrick = before.trickNumber
-        ..revealForced = true;
-    }
-    return presentation.build();
   }
 
   static String _statsKey(SavedMatch m, HandResult r) =>
