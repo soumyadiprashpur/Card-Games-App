@@ -185,9 +185,12 @@ class PrivacyAuditor {
     final eventCards =
         _cardsIn([for (final e in eventsJson) Map.of(e)..remove('result')]);
     if (handEnded) {
-      final card =
-          a?.move is PlayCardMove ? (a!.move as PlayCardMove).card.code : null;
-      final bad = eventCards.where((c) => c != card).toSet();
+      // Only the cards just played (one action, or a batched Skip trick).
+      final justPlayed = <String>{
+        for (final x in [...actor.lastBroadcastActions, if (a != null) a])
+          if (x.move is PlayCardMove) (x.move as PlayCardMove).card.code
+      };
+      final bad = eventCards.difference(justPlayed);
       if (bad.isNotEmpty) _fail('hand-end events carry cards $bad');
     } else {
       final bad = eventCards.difference(allowed);
@@ -198,7 +201,12 @@ class PrivacyAuditor {
           (e.fields.keys.toSet().difference({'seat'}).isNotEmpty)) {
         _fail('trumpChosen carries ${e.fields.keys}');
       }
-      if (e.v != msg.stateVersion) {
+      // A batched (Skip) state carries the events of several versions,
+      // never of a version after the state's own.
+      if (e.v > msg.stateVersion) {
+        _fail('event version ${e.v} > ${msg.stateVersion}');
+      }
+      if (msg.events.length == 1 && e.v != msg.stateVersion) {
         _fail('event version ${e.v} != ${msg.stateVersion}');
       }
     }

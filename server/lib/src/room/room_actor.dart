@@ -104,6 +104,14 @@ class RoomActor implements RoomControl {
   MatchState? lastPrevState;
   GameAction? lastAction;
 
+  /// The game actions whose events are in the `state` being fanned out
+  /// (more than one only for a batched Skip trick; for the auditor).
+  List<GameAction> lastBroadcastActions = const [];
+
+  /// Events / actions of unpaced moves not sent yet (Skip batching).
+  final List<PublicEvent> _heldEvents = [];
+  final List<GameAction> _heldActions = [];
+
   @override
   Room get room => _room;
   int get revision => _revision;
@@ -112,16 +120,20 @@ class RoomActor implements RoomControl {
 
   // ------------------------------------------------------------ mailbox
 
-  Future<T> _run<T>(Future<T> Function() work) {
+  /// Queues [work]. Held (batched) events are flushed before any command
+  /// that is not itself [batched], and when the mailbox runs empty.
+  Future<T> _run<T>(Future<T> Function() work, {bool batched = false}) {
     final c = Completer<T>();
     _queued++;
     _tail = _tail.then((_) async {
       try {
+        if (!batched) _flushHeld();
         c.complete(await work());
       } catch (e, st) {
         c.completeError(e, st);
       } finally {
         _queued--;
+        if (_queued == 0) _flushHeld();
       }
     });
     return c.future;
@@ -171,6 +183,18 @@ class RoomActor implements RoomControl {
   /// plus `state` if a match exists. Unknown uid → `room_not_found`.
   Future<void> attach(String uid, Outbox out, {String? re}) =>
       _client(out, re, () async => _attach(uid, out, re));
+
+  /// Stops the actor for a server shutdown (not a room close: the stored
+  /// room stays open and is resumed by the next server). Cancels the bot,
+  /// hand-pause and policy timers, drops the connections and refuses every
+  /// later command and commit, so a late timer or bot result of a stopped
+  /// server can never write to a store a new server is using.
+  void stop() {
+    if (_gone) return;
+    _heldEvents.clear();
+    _heldActions.clear();
+    _shutdown();
+  }
 
   /// The connection [out] of [uid] went away (ignored if it is not the
   /// newest one).
@@ -261,23 +285,67 @@ class RoomActor implements RoomControl {
 
   @override
   Future<void> timeoutMove(int seat, int expectedVersion) => _run(() async {
-        final m = _room.match;
-        if (_gone || _room.status != RoomStatus.playing || m == null) return;
-        final s = m.state;
-        if (s.stateVersion != expectedVersion || s.turn != seat) return;
         if (_room.seats[seat].control != SeatControl.human) return;
-        final move = await bots.decide(BotJob(
-            roomId: roomId,
-            state: s,
-            seat: seat,
-            difficulty: _room.botDifficulty));
-        await _action(
-          seat: seat,
-          actionId: 'to-$expectedVersion',
-          expectedVersion: expectedVersion,
-          move: move,
-          source: ActionSource.timeout,
-        );
+        await _autoMove(seat, expectedVersion,
+            difficulty: _room.botDifficulty,
+            countsAsTimeout: true,
+            batch: false);
+      });
+
+  @override
+  Future<void> autoMove(
+    int seat,
+    int expectedVersion, {
+    BotDifficulty? difficulty,
+    bool countsAsTimeout = true,
+    bool unpaced = false,
+  }) =>
+      _run(
+          () => _autoMove(seat, expectedVersion,
+              difficulty: difficulty ?? _room.botDifficulty,
+              countsAsTimeout: countsAsTimeout,
+              batch: unpaced),
+          batched: unpaced);
+
+  Future<void> _autoMove(int seat, int expectedVersion,
+      {required BotDifficulty difficulty,
+      required bool countsAsTimeout,
+      required bool batch}) async {
+    final m = _room.match;
+    if (_gone || _room.status != RoomStatus.playing || m == null) return;
+    final s = m.state;
+    if (s.stateVersion != expectedVersion || s.turn != seat) return;
+    final human = _room.seats[seat].control == SeatControl.human;
+    final move = await bots.decide(
+        BotJob(roomId: roomId, state: s, seat: seat, difficulty: difficulty));
+    if (_gone) return;
+    await _action(
+      seat: seat,
+      actionId: human ? 'to-$expectedVersion' : 'bot-$expectedVersion',
+      expectedVersion: expectedVersion,
+      move: move,
+      source: human ? ActionSource.timeout : ActionSource.bot,
+      countsAsTimeout: countsAsTimeout,
+      batch: batch,
+    );
+  }
+
+  @override
+  Future<void> broadcastState() => _run(() async {
+        if (!_gone) _broadcastState(const []);
+      });
+
+  @override
+  Future<void> reclaimAtBoundary(int seat) => _run(() async {
+        if (_gone || _room.status != RoomStatus.playing) return;
+        final s = _room.seats[seat];
+        if (!s.isMember || s.leftMatch || s.control != SeatControl.bot) return;
+        if (s.pendingReclaim) return;
+        try {
+          await _reclaimCommit(seat);
+        } on ProtocolException catch (e) {
+          _log('room $roomId: reclaim not saved: ${e.message}');
+        }
       });
 
   @override
@@ -337,6 +405,8 @@ class RoomActor implements RoomControl {
 
   /// Commits [next] (atomic with [action]); on success swaps it in.
   Future<_CommitOutcome> _commit(Room next, {CommittedAction? action}) async {
+    // A stopped / closed / evicted actor never writes again.
+    if (_gone) return _CommitOutcome.conflict;
     next = next.copyWith(updatedAtMs: _now);
     final rev = _revision + 1;
     final row = _stored(next, rev);
@@ -505,12 +575,32 @@ class RoomActor implements RoomControl {
     );
   }
 
-  void _broadcastState(List<PublicEvent> events) {
+  void _broadcastState(List<PublicEvent> events,
+      {List<GameAction> actions = const []}) {
     if (_room.match == null) return;
+    if (_heldEvents.isNotEmpty) {
+      // Never send a newer state without the held events before it.
+      events = [..._heldEvents, ...events];
+      actions = [..._heldActions, ...actions];
+      _heldEvents.clear();
+      _heldActions.clear();
+    }
+    lastBroadcastActions = actions;
     _outboxes.forEach((uid, out) {
       final seat = _room.seatOf(uid);
       if (seat != null) out.send(stateFor(seat, events));
     });
+  }
+
+  /// Sends the held (batched) events, if any.
+  void _flushHeld() {
+    if (_heldEvents.isEmpty && _heldActions.isEmpty) return;
+    if (_gone) {
+      _heldEvents.clear();
+      _heldActions.clear();
+      return;
+    }
+    _broadcastState(const []);
   }
 
   void _sendState(int seat, Outbox out, {String? re}) {
@@ -821,6 +911,13 @@ class RoomActor implements RoomControl {
       out.send(RoomMsg(re: msg.rid, info: roomInfoFor(s.uid)));
       return;
     }
+    await _reclaimCommit(seat, reUid: s.uid, re: msg.rid);
+  }
+
+  /// Hands [seat] back now if at a trick boundary, else sets
+  /// `pendingReclaim` (applied in `_action` when the trick completes).
+  Future<void> _reclaimCommit(int seat, {String? reUid, String? re}) async {
+    final s = _room.seats[seat];
     final atBoundary = _room.match!.state.currentTrick.isEmpty;
     final next = _room.withSeat(
         seat,
@@ -832,7 +929,7 @@ class RoomActor implements RoomControl {
                 timeouts: 0)
             : s.copyWith(pendingReclaim: true));
     if (!await _commitLobby(next)) return;
-    _broadcastRoom(reUid: s.uid, re: msg.rid);
+    _broadcastRoom(reUid: reUid, re: re);
     if (atBoundary) _broadcastState(const []);
     _scheduleBot();
   }
@@ -901,7 +998,10 @@ class RoomActor implements RoomControl {
     required ActionSource source,
     Outbox? replyTo,
     String? re,
+    bool countsAsTimeout = true,
+    bool batch = false,
   }) async {
+    if (_gone) return;
     final human = source == ActionSource.human;
     final m = _room.match;
     int curVersion() => _room.match?.state.stateVersion ?? 0;
@@ -993,7 +1093,7 @@ class RoomActor implements RoomControl {
         dedupe[seat].removeAt(0);
       }
       seats[seat] = seats[seat].copyWith(away: false, timeouts: 0);
-    } else if (source == ActionSource.timeout) {
+    } else if (source == ActionSource.timeout && countsAsTimeout) {
       seats[seat] = seats[seat].copyWith(timeouts: seats[seat].timeouts + 1);
     }
     // Pending reclaims take effect at a trick boundary.
@@ -1064,7 +1164,13 @@ class RoomActor implements RoomControl {
     } else if (events.any((e) => e.kind == EventKind.handEnded)) {
       _startGate(prevState.handNumber);
     }
-    _broadcastState(events);
+    if (batch && !matchOver && nextState.currentTrick.isNotEmpty) {
+      // Skip play-out: hold until the trick completes (or a flush).
+      _heldEvents.addAll(events);
+      _heldActions.add(action);
+    } else {
+      _broadcastState(events, actions: [action]);
+    }
     final seatsChanged = !_sameControl(prevRoom.seats, _room.seats);
     if (matchOver || seatsChanged) _broadcastRoom();
     listener?.onRoomChanged(this);

@@ -46,6 +46,10 @@ class RoomRegistry implements RoomListener {
   final Map<String, String> _members = {};
   final Map<String, Future<RoomActor?>> _loading = {};
   Future<void> _tail = Future<void>.value();
+  bool _stopped = false;
+
+  /// True after [stopAll] (server shutdown).
+  bool get isStopped => _stopped;
 
   /// Rooms currently in memory.
   Iterable<RoomActor> get actors => _byId.values;
@@ -88,12 +92,13 @@ class RoomRegistry implements RoomListener {
   /// The in-memory actor, or the room loaded from the store; null if it is
   /// unknown or closed.
   Future<RoomActor?> actorFor(String roomId) {
+    if (_stopped) return Future.value(null);
     final a = _byId[roomId];
     if (a != null) return Future.value(a);
     return _loading[roomId] ??= () async {
       try {
         final row = await store.loadRoom(roomId);
-        if (row == null || !row.isOpen) return null;
+        if (row == null || !row.isOpen || _stopped) return null;
         if (_byId[roomId] != null) return _byId[roomId];
         return _newActor(Room.fromJson(row.snapshot), row.revision);
       } finally {
@@ -113,6 +118,10 @@ class RoomRegistry implements RoomListener {
   Future<RoomActor> createRoom(
           String uid, String name, CreateRoom msg, Outbox out) =>
       _serial(() async {
+        if (_stopped) {
+          throw const ProtocolException(
+              ErrorCode.serverFull, 'Server is restarting; try again.');
+        }
         final existing = await roomIdForUid(uid);
         if (existing != null && await actorFor(existing) != null) {
           throw ProtocolException(
@@ -211,6 +220,7 @@ class RoomRegistry implements RoomListener {
   Future<int> loadActiveRooms() async {
     var n = 0;
     for (final row in await store.listActiveRooms()) {
+      if (_stopped) break;
       if (_byId.containsKey(row.roomId)) continue;
       _newActor(Room.fromJson(row.snapshot), row.revision);
       n++;
@@ -219,6 +229,19 @@ class RoomRegistry implements RoomListener {
   }
 
   Future<int> purgeExpired() => store.purgeExpired(clock.nowMs());
+
+  /// Server shutdown: stops every actor (timers cancelled, no further
+  /// commits; the stored rooms stay open for the next server) and refuses
+  /// to load rooms afterwards.
+  void stopAll() {
+    _stopped = true;
+    for (final a in _byId.values.toList()) {
+      a.stop();
+    }
+    _byId.clear();
+    _codes.clear();
+    _members.clear();
+  }
 
   // ------------------------------------------------------------ listener
 

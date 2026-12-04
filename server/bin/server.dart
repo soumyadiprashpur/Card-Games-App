@@ -1,7 +1,9 @@
-/// Entry point: `dart run bin/server.dart` (or the AOT binary in Docker).
+/// Entry point: `dart run bin/server.dart`, or `bin/server` of the `dart build cli` bundle.
 ///
 /// Env: PORT (8080), STORE (memory|sqlite), AUTH_MODE (dev|firebase),
-/// SQLITE_PATH, MIN_APP_VERSION, timer overrides (see ServerConfig.fromEnv),
+/// SQLITE_PATH (with STORE=sqlite; open rooms are reloaded at boot),
+/// MIN_APP_VERSION, timer overrides (see ServerConfig.fromEnv),
+/// BIND_ADDRESS (default 0.0.0.0; 127.0.0.1 behind Caddy on the same VM),
 /// TRUST_PROXY=1 (take the client IP from X-Forwarded-For; set it when the
 /// server runs behind Caddy in Docker, where the proxy is not loopback),
 /// LOG_DEBUG=1.
@@ -11,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cardgame_server/src/config.dart';
+import 'package:cardgame_server/src/store/room_store.dart';
 import 'package:cardgame_server/src/net/server_app.dart';
 import 'package:cardgame_server/src/net/ws_handler.dart';
 
@@ -25,20 +28,25 @@ Future<void> main() async {
     exitCode = 2;
     return;
   }
-  if (config.store == StoreKind.sqlite) {
-    // S4 wires SqliteRoomStore here (see buildServer's WIRING note).
-    logger.error('bad_config', {'error': 'STORE=sqlite is not wired yet'});
-    exitCode = 2;
+  final RoomStore store;
+  try {
+    store = await openStoreFor(config);
+  } catch (e) {
+    // Bad path, permissions, a newer schema than this build knows, ...
+    logger.error('store_open_failed',
+        {'store': config.store.name, 'error': '$e'});
+    exitCode = 1;
     return;
   }
 
-  final app = buildServer(
+  final app = await bootServer(
     config,
+    store: store,
     logger: logger,
     env: env,
     trustProxy: env['TRUST_PROXY'] == '1',
+    address: env['BIND_ADDRESS'] ?? InternetAddress.anyIPv4,
   );
-  await app.start();
 
   var stopping = false;
   Future<void> stop(ProcessSignal s) async {

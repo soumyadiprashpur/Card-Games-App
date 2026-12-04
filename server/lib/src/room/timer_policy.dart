@@ -25,8 +25,11 @@
 ///   keeps running meanwhile). A room loaded from the store starts every
 ///   seat's grace at load time (§3.5). A reconnect within grace cancels it;
 ///   a reconnect after the takeover reclaims automatically at the next
-///   trick boundary (app.md §3.5 step 5). Seats marked `away` (timeouts,
-///   not disconnects) still need an explicit `reclaimSeat`.
+///   trick boundary (app.md §3.5 step 5) via [RoomControl.reclaimAtBoundary]:
+///   the hand-back happens inside the commit that completes the trick.
+///   Seats marked `away` (timeouts, not disconnects) still need an explicit
+///   `reclaimSeat`. A seat handed back while its player is offline again
+///   gets a fresh grace check at once.
 /// - **Host migration.** In the lobby, a host disconnected for
 ///   `config.hostDisconnectMigration` (counted from the disconnect, also if
 ///   it happened during play) is replaced via [RoomControl.migrateHost],
@@ -43,6 +46,7 @@ library;
 import 'package:engine_29/engine_29.dart';
 
 import '../clock/clock.dart';
+import '../protocol/client_messages.dart' show BotDifficulty;
 import '../protocol/errors.dart';
 import '../protocol/events.dart';
 import 'room_model.dart';
@@ -73,9 +77,8 @@ class TimerPolicy extends RoomPolicy {
   /// paused); they go to the bot as soon as a human is back.
   final Set<int> _graceDue = {};
 
-  /// Connected seats held by the bot after a disconnect takeover; control
-  /// returns at the next trick boundary. [_reclaiming]: already requested.
-  final Set<int> _autoReclaim = {};
+  /// Seats whose hand-back has been requested from the actor (until the
+  /// commit with `pendingReclaim` or human control shows up).
   final Set<int> _reclaiming = {};
 
   // Host migration and idle close.
@@ -91,7 +94,6 @@ class TimerPolicy extends RoomPolicy {
   bool _skipRunning = false;
   String? _skipHand;
   List<int> _skipNeeded = const [];
-  final Set<int> _skipTimedOut = {};
 
   // ------------------------------------------------------------- helpers
 
@@ -171,8 +173,7 @@ class TimerPolicy extends RoomPolicy {
     }
 
     // Reclaims after a disconnect takeover, at a trick boundary.
-    _collectReclaims();
-    _processReclaims();
+    _requestReclaims();
 
     // A grace timer only matters for a human-controlled seat in play.
     final s = _state;
@@ -183,6 +184,22 @@ class TimerPolicy extends RoomPolicy {
       }
     }
     if (s == null) _graceDue.clear();
+    // A seat handed back (pending reclaim) while its player was offline
+    // again: run the grace from when they went offline.
+    if (s != null) {
+      for (var i = 0; i < 4; i++) {
+        final st = next.seats[i];
+        if (st.isMember &&
+            st.control == SeatControl.human &&
+            info.prev.seats[i].control != SeatControl.human &&
+            !_room.isConnected(i) &&
+            !_grace.containsKey(i) &&
+            !_graceDue.contains(i)) {
+          _offlineSince.putIfAbsent(i, () => _now);
+          _startGrace(i);
+        }
+      }
+    }
 
     _syncAll();
     _maybeStartSkip();
@@ -205,11 +222,10 @@ class TimerPolicy extends RoomPolicy {
       }
       // A seat taken by the bot after a disconnect comes back at the next
       // trick boundary (now, if already at one).
-      _collectReclaims();
-      _processReclaims();
+      _requestReclaims();
     } else {
       _offlineSince[seat] = _now;
-      _autoReclaim.remove(seat);
+      _reclaiming.remove(seat);
       _startGrace(seat);
     }
     _syncAll();
@@ -251,7 +267,6 @@ class TimerPolicy extends RoomPolicy {
     _idleTimer = null;
     _postMatchTimer?.cancel();
     _postMatchTimer = null;
-    _autoReclaim.clear();
     _reclaiming.clear();
     _graceDue.clear();
   }
@@ -316,15 +331,16 @@ class TimerPolicy extends RoomPolicy {
     t = _room.clock.timer(Duration(milliseconds: left < 0 ? 0 : left), () {
       if (_disposed || !identical(_grace[seat], t)) return;
       _grace.remove(seat);
-      _room.enqueue(() async {
-        if (_disposed || !_graceStillApplies(seat)) return;
-        if (!_room.anyHumanConnected) {
-          _graceDue.add(seat); // paused room: apply when a human is back
-          return;
-        }
-        // Not awaited: it is the next mailbox command.
-        _room.setSeatControl(seat, SeatControl.bot);
-      });
+      if (!_graceStillApplies(seat)) return;
+      if (!_room.anyHumanConnected) {
+        _graceDue.add(seat); // paused room: apply when a human is back
+        return;
+      }
+      // Enqueued straight from the timer, so it runs before a turn timeout
+      // that falls due at the same instant (which is then dropped: the seat
+      // is no longer human-controlled). A reconnect queued before it is
+      // healed by the automatic reclaim.
+      _room.setSeatControl(seat, SeatControl.bot);
     });
     _grace[seat] = t;
   }
@@ -347,24 +363,15 @@ class TimerPolicy extends RoomPolicy {
         _room.isConnected(seat);
   }
 
-  void _collectReclaims() {
+  /// Asks the actor to hand every reclaimable seat back at the next trick
+  /// boundary (the actor applies it in the boundary commit itself).
+  void _requestReclaims() {
     for (var i = 0; i < 4; i++) {
       if (!_reclaimable(i)) {
-        _autoReclaim.remove(i);
         _reclaiming.remove(i);
-      } else if (!_reclaiming.contains(i)) {
-        _autoReclaim.add(i);
+      } else if (_reclaiming.add(i)) {
+        _room.reclaimAtBoundary(i);
       }
-    }
-  }
-
-  void _processReclaims() {
-    final s = _state;
-    if (s == null || s.currentTrick.isNotEmpty) return;
-    for (final seat in _autoReclaim.toList()) {
-      _autoReclaim.remove(seat);
-      _reclaiming.add(seat);
-      _room.setSeatControl(seat, SeatControl.human);
     }
   }
 
@@ -495,10 +502,14 @@ class TimerPolicy extends RoomPolicy {
   ///   human-controlled seat.
   /// - A vote from a bot-controlled seat is ignored (its bot accepts).
   /// - When every connected, human-controlled seat has accepted (and at
-  ///   least one vote was cast), the rest of the hand is played out: each
-  ///   human-controlled seat's move is made at once through the timeout
-  ///   path (`to-<v>`); bot seats keep playing at bot pace. Moves made by a
-  ///   Skip run do not count toward `away`.
+  ///   least one vote was cast), the rest of the hand is played out with
+  ///   MediumBot (`BotDifficulty.easy`) for every seat, with no pacing, via
+  ///   [RoomControl.autoMove] (`unpaced`): each move is a normal commit
+  ///   (`to-<v>` for human-controlled seats, `bot-<v>` for bot seats) and
+  ///   clients get one `state` per trick. Run moves do not count toward
+  ///   `away`. The run pauses while no human is connected.
+  /// - A vote change is shown to everyone with [RoomControl.broadcastState]
+  ///   (no commit).
   @override
   Future<void> onSkipVote(int seat, bool accept) async {
     final s = _state;
@@ -519,7 +530,7 @@ class TimerPolicy extends RoomPolicy {
       _votes.clear();
     }
     _maybeStartSkip();
-    _broadcastVotes(seat);
+    _room.broadcastState();
     _driveSkip();
   }
 
@@ -533,12 +544,11 @@ class TimerPolicy extends RoomPolicy {
     _skipRunning = true;
     _skipHand = _handKey;
     _skipNeeded = needed;
-    _skipTimedOut.clear();
     _syncTurn(); // no turn timer during the run
     return true;
   }
 
-  /// Plays the next human-controlled move of a Skip run.
+  /// Plays the next move of a Skip run (any seat, MediumBot, unpaced).
   void _driveSkip() {
     if (!_skipRunning) return;
     final s = _state;
@@ -548,10 +558,8 @@ class TimerPolicy extends RoomPolicy {
     }
     final t = s.turn;
     if (t == null || _room.handPauseActive || !_room.anyHumanConnected) return;
-    final seat = _r.seats[t];
-    if (seat.control != SeatControl.human) return; // the actor's bots play
-    _skipTimedOut.add(t);
-    _room.timeoutMove(t, s.stateVersion);
+    _room.autoMove(t, s.stateVersion,
+        difficulty: BotDifficulty.easy, countsAsTimeout: false, unpaced: true);
   }
 
   void _endSkip() {
@@ -559,24 +567,5 @@ class TimerPolicy extends RoomPolicy {
     _skipHand = null;
     _skipNeeded = const [];
     _votes.clear();
-    // The run's timeout moves must not count toward `away`.
-    for (final seat in _skipTimedOut) {
-      final st = _r.seats[seat];
-      if (st.isMember && st.control == SeatControl.human && st.timeouts > 0) {
-        _room.setSeatControl(seat, SeatControl.human);
-      }
-    }
-    _skipTimedOut.clear();
-  }
-
-  /// Makes the actor send a fresh `state` (with the new `skip` votes) to
-  /// everyone. [RoomControl] has no plain "broadcast state" yet, so this
-  /// re-commits the voter's own (human) control, which resets nothing but
-  /// the voter's timeout count and fans out `room` + `state`.
-  void _broadcastVotes(int voter) {
-    final st = _r.seats[voter];
-    if (st.isMember && st.control == SeatControl.human) {
-      _room.setSeatControl(voter, SeatControl.human);
-    }
   }
 }

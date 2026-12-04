@@ -1,0 +1,58 @@
+# systemd unit for the game server on the Oracle VM (docs/friends/oracle-setup.md).
+#
+# Install:
+#   sudo cp tool/deploy/cardgame-server.service /etc/systemd/system/
+#   sudo cp tool/deploy/cardgame.env.example /etc/cardgame/cardgame.env   # then edit
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now cardgame-server
+# Logs:   journalctl -u cardgame-server -f      (one JSON line per event)
+# Deploy: replace /opt/cardgame/bundle, then  sudo systemctl restart cardgame-server
+#         (SIGTERM: clients get serverRestarting + close 1012 and reconnect;
+#         rooms resume from SQLite at the next boot).
+
+[Unit]
+Description=Card game server (29, play with friends)
+Wants=network-online.target
+After=network-online.target
+# Never give up restarting (no start-rate limit).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=cardgame
+Group=cardgame
+# The `dart build cli` bundle: bin/server + lib/libsqlite3.so.
+WorkingDirectory=/opt/cardgame
+ExecStart=/opt/cardgame/bundle/bin/server
+EnvironmentFile=/etc/cardgame/cardgame.env
+
+# Restart on crash, on a clean exit after a signal, and after reboots.
+Restart=always
+RestartSec=2
+
+# Graceful shutdown: the server drains in at most ~10 s (server.md §10.3).
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# /var/lib/cardgame (SQLite file + -wal/-shm) is created and owned by the
+# service user; everything else is read-only for the process.
+StateDirectory=cardgame
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/cardgame
+
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

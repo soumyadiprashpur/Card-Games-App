@@ -13,6 +13,7 @@ import 'package:engine_29/engine_29.dart';
 
 import '../clock/clock.dart';
 import '../config.dart';
+import '../protocol/client_messages.dart' show BotDifficulty;
 import '../protocol/errors.dart';
 import '../protocol/events.dart';
 import 'room_model.dart';
@@ -59,6 +60,37 @@ abstract interface class RoomControl {
   /// action with id `to-<expectedVersion>`. Dropped unless the version is
   /// still [expectedVersion], [seat] is on turn and human-controlled.
   Future<void> timeoutMove(int seat, int expectedVersion);
+
+  /// The server plays [seat]'s move with the bot of [difficulty] (default:
+  /// the room's), whoever controls the seat. Dropped unless the room is
+  /// playing, the version is still [expectedVersion] and [seat] is on turn.
+  ///
+  /// - A human-controlled seat's move is a `timeout` action `to-<v>`; it
+  ///   increments `Seat.timeouts` only if [countsAsTimeout]. A
+  ///   bot-controlled seat's move is a `bot` action `bot-<v>`.
+  /// - [unpaced] (Skip play-out, server.md §5.6): the fan-out is batched,
+  ///   so clients get one `state` per completed trick (with every event of
+  ///   the trick) instead of one per move. Held events are flushed before
+  ///   any other mailbox command runs and whenever the mailbox runs empty,
+  ///   so a run that stops mid-trick never leaves clients stale.
+  Future<void> autoMove(
+    int seat,
+    int expectedVersion, {
+    BotDifficulty? difficulty,
+    bool countsAsTimeout = true,
+    bool unpaced = false,
+  });
+
+  /// Re-sends the current `state` to every connected seat without a commit
+  /// (e.g. after [RoomPolicy.skipStatus] changed). No-op without a match.
+  Future<void> broadcastState();
+
+  /// Hands bot-controlled human [seat] back to its human at the next trick
+  /// boundary: at once if the current trick is empty, else `pendingReclaim`
+  /// is set and the hand-back happens inside the commit that completes the
+  /// trick. No-op unless playing and the seat is a bot-controlled member
+  /// that has not left the match.
+  Future<void> reclaimAtBoundary(int seat);
 
   /// Gives [seat] (a human seat) to the bot or back to the human at once.
   Future<void> setSeatControl(int seat, SeatControl control, {bool? away});

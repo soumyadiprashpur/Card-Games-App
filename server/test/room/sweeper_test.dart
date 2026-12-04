@@ -2,8 +2,6 @@
 // default (no-timer) RoomPolicy so the sweep alone closes rooms, plus one
 // run with TimerPolicy to check they coexist.
 import 'package:cardgame_server/cardgame_server.dart';
-import 'package:cardgame_server/src/room/sweeper.dart';
-import 'package:cardgame_server/src/room/timer_policy.dart';
 import 'package:cardgame_server/testing.dart';
 import 'package:test/test.dart';
 

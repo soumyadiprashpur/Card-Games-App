@@ -6,9 +6,12 @@ Design: `docs/friends/server.md`, with `docs/PLAN-friends.md` §0 on top
 Game rules come only from `packages/engine_29` (path dependency); the server
 never changes them.
 
-Status: **S1 (foundation)** is done: protocol v1, room actor, in-memory store,
-dev auth, inline bots, fake clock, tests. No sockets yet (S2), no turn
-timers (S3), no SQLite (S4).
+Status: **S1–S4 are done and wired**: protocol v1, room actor, WebSocket
+transport, turn timers / takeover / reclaim / Skip (`TimerPolicy`), the room
+sweep, the SQLite store, and `bin/server.dart` booting all of it
+(`STORE=sqlite` reloads open rooms at boot). Deploy files for the Oracle VM
+are in `tool/deploy/` (guide: `docs/friends/oracle-setup.md`). Sign-in is
+still dev tokens only (`AUTH_MODE=firebase` is not implemented).
 
 ## Run the tests
 
@@ -17,7 +20,8 @@ export PATH="$PATH:/c/src/flutter/bin"   # Git Bash on this PC
 cd server
 dart pub get
 dart analyze
-dart test            # ~5 s, all fake time
+dart test            # 192 tests, ~25 s (room tests on fake time; socket,
+                     # restart and bin tests on real sockets)
 ```
 
 ## Architecture
@@ -75,22 +79,40 @@ dart test            # ~5 s, all fake time
 | `net/outbox.dart` | `Outbox`: the only way room code talks to a client. |
 | `store/room_store.dart` | `RoomStore` interface + `StoredRoom`, `CommittedAction`, `RoomCommit`, exceptions. |
 | `store/memory_store.dart` | `InMemoryRoomStore` (deep copies via JSON; failure injection; counters). |
+| `store/sqlite_store.dart` | `SqliteRoomStore`, `openSqliteStore` (S4). |
+| `net/server_app.dart` | `bootServer` (what `bin/` runs), `buildServer`, `openStoreFor`, `ServerApp` (start / graceful shutdown). |
 | `room/room_model.dart` | Immutable `Room`, `Seat`, `ActiveMatch`, `DedupeEntry` + JSON. |
-| `room/room_actor.dart` | `RoomActor`: mailbox, lobby, match, commit, fan-out, bots, hand pause. Implements `RoomControl`. |
+| `room/room_actor.dart` | `RoomActor`: mailbox, lobby, match, commit, fan-out, bots, hand pause, Skip batching, `stop()`. Implements `RoomControl`. |
 | `room/room_policy.dart` | S3 hooks: `RoomPolicy` (no-op default), `RoomControl`, `CommitInfo`, `ActionSource`. |
+| `room/timer_policy.dart` | `TimerPolicy`: turn timers, away, disconnect grace / takeover, automatic reclaim, host migration, idle close, Skip. |
+| `room/sweeper.dart` | `Sweeper`: periodic close of expired / idle rooms + store purge. |
 | `room/registry.dart` | `RoomRegistry`: create (codes, limits), join, load from store, membership index. |
 | `room/codes.dart` | `IdGenerator` (codes, roomIds, seeds, dealer, jitter from an injected `Random`), `pickFreeCode`. |
 | `room/events.dart` | `publicEvents(prev, action, next)`: the event whitelist. |
 | `session/client_session.dart` | `ClientSession`: per-connection protocol state (hello, auth, version gate, routing), `CloseCodes`. |
 | `testing/*` (exported by `package:cardgame_server/testing.dart`) | `RecordingOutbox`, `SimClient` + `drive`, `PrivacyAuditor`, `fastTestBot`, `FakeClock`. |
 
-Tests: `test/protocol/` (schemas), `test/store/` (store contract + memory
-store), `test/room/lobby_test.dart` (hello, create/join, codes, lobby
-commands, close, reconnect), `test/room/match_test.dart` (full matches,
-dedupe, stale, rejects, commit failures, hand pause, races, determinism),
-`test/room/events_test.dart` (whitelist + derivability), and
-`test/room/privacy_test.dart` (the privacy scan + negative controls).
-Shared helpers: `test/support/harness.dart`.
+Tests:
+- `test/protocol/` (schemas); `test/store/` (store contract on memory and
+  SQLite, SQLite faults / races / restart);
+- `test/room/lobby_test.dart` (hello, create/join, codes, lobby commands,
+  close, reconnect), `match_test.dart` (full matches, dedupe, stale,
+  rejects, commit failures, hand pause, races, determinism),
+  `events_test.dart` (whitelist + derivability), `privacy_test.dart` (the
+  privacy scan + negative controls);
+- S3: `test/room/timer_turn_test.dart` (turn timer, deadlines, timeouts,
+  away, races), `timer_takeover_test.dart` (grace, takeover, reclaim, reload,
+  host migration, idle closes), `timer_skip_test.dart` (Skip votes and
+  play-out), `sweeper_test.dart`, `room_control_test.dart`
+  (`broadcastState`, `autoMove`, `reclaimAtBoundary`, `stop`);
+- `test/net/` (transport: protocol, rate limits; helpers in `support.dart`);
+- `test/integration/`: `matches_test.dart` (4 socket clients: matches,
+  drops, restart), `bin_smoke_test.dart` (`dart run bin/server.dart` with
+  memory and with SQLite across a restart), `restart_timers_test.dart`
+  (A→B restart on one SQLite file with TimerPolicy: the stopped server
+  never commits again), `e2e_sqlite_test.dart` (the end-to-end scenario
+  below); helpers in `fake_time_support.dart` (`FakeTimePump`).
+- Shared room-test helpers: `test/support/harness.dart`.
 
 ## Decisions taken in S1 (where server.md left room)
 
@@ -112,7 +134,8 @@ Shared helpers: `test/support/harness.dart`.
 - Store retries on a transient error are immediate (up to `commitAttempts`).
 - `reclaimSeat` is already handled (applies at the next trick boundary),
   because it is a protocol message; the *timers* that take seats away are S3.
-- `skipVote` answers `bad_request` until S3's policy implements it.
+- `skipVote` is implemented by `TimerPolicy` (S3); with the plain
+  `RoomPolicy` it answers `bad_request`.
 
 ---
 
@@ -296,13 +319,13 @@ package, and caches it in `.dart_tool/hooks_runner/`. So:
 server runs. Cron, nightly:
 
 ```
-17 3 * * * /opt/cardgame/tool/backup.sh >>/var/log/cardgame-backup.log 2>&1
+17 3 * * * SQLITE_PATH=/var/lib/cardgame/rooms.db /opt/cardgame/tool/backup.sh >>/var/log/cardgame/backup.log 2>&1
 ```
 
 **Restore.**
 
 ```bash
-sudo systemctl stop cardgame                  # or: docker stop cardgame
+sudo systemctl stop cardgame-server           # or: docker stop cardgame
 cd /var/lib/cardgame
 mv rooms.db rooms.db.broken; rm -f rooms.db-wal rooms.db-shm
 gunzip -c /var/backups/cardgame/rooms-20261204T031700Z.db.gz > rooms.db
@@ -310,7 +333,7 @@ gunzip -c /var/backups/cardgame/rooms-20261204T031700Z.db.gz > rooms.db
 #    --name rooms-....db.gz --file - | gunzip > rooms.db)
 sqlite3 rooms.db 'PRAGMA integrity_check;'    # must print: ok
 chown cardgame:cardgame rooms.db
-sudo systemctl start cardgame                 # boot reloads open rooms
+sudo systemctl start cardgame-server          # boot reloads open rooms
 ```
 
 Rooms resume at the state of the backup; moves after it are lost, and
@@ -368,7 +391,20 @@ cd server
 STORE=memory AUTH_MODE=dev PORT=8080 dart run bin/server.dart
 # PowerShell: $env:STORE="memory"; $env:AUTH_MODE="dev"; $env:PORT="8080"; dart run bin/server.dart
 curl http://127.0.0.1:8080/healthz      # ok
+
+# With SQLite (rooms survive a restart; the folder is created if missing):
+STORE=sqlite SQLITE_PATH=./data/rooms.db AUTH_MODE=dev PORT=8080 dart run bin/server.dart
+# PowerShell: $env:STORE="sqlite"; $env:SQLITE_PATH="data\rooms.db"; $env:AUTH_MODE="dev"; dart run bin/server.dart
+# Log: {"msg":"rooms_loaded","rooms":N} then {"msg":"listening",...,"store":"SqliteRoomStore"}.
+# Ctrl+C = graceful shutdown; start again and the open rooms are reloaded.
+sqlite3 data/rooms.db 'SELECT code, status, revision FROM rooms;'   # inspect (sqlite3 CLI)
+
+# The deployable bundle (what the VM runs; includes the native SQLite lib):
+dart build cli -o build/cli/windows_x64     # → bundle/bin/server(.exe) + bundle/lib/
 ```
+
+`BIND_ADDRESS=127.0.0.1` makes the server listen on loopback only (the
+Oracle VM setup, behind Caddy); the default is all interfaces.
 
 - Android emulator: `ws://10.0.2.2:8080/ws` (the emulator's alias for the
   PC's loopback); the app sends `token: "dev:<uid>"`.
@@ -377,11 +413,66 @@ curl http://127.0.0.1:8080/healthz      # ok
   cardgame-server .` then `docker run -p 8080:8080 -e STORE=memory -e
   AUTH_MODE=dev cardgame-server`. On the Oracle ARM VM build on the VM (or
   `docker buildx build --platform linux/arm64 ...`); Caddy terminates TLS
-  and proxies `wss://<domain>/ws` to `127.0.0.1:8080`.
+  and proxies `wss://<domain>/ws` to `127.0.0.1:8080`. The image is built
+  with `dart build cli`, so the native SQLite library is in it.
 
-### Plugging in S3 / S4
+## Wiring and S3 integration (done)
 
-In `bin/server.dart`, pass them to `buildServer` (see the WIRING comment in
-`server_app.dart`): `store: SqliteRoomStore(config.sqlitePath)` (then
-`await app.registry.loadActiveRooms()` before `app.start()`), and
-`policyFactory: TimerPolicy.new` (+ start the sweeper on `app.registry`).
+`bin/server.dart` → `bootServer(config)` (`net/server_app.dart`):
+1. `openStoreFor(config)`: `InMemoryRoomStore` or `openSqliteStore(SQLITE_PATH)`
+   (a failure to open logs `store_open_failed` and exits 1);
+2. `buildServer`: registry with `policyFactory: TimerPolicy.new` (default),
+   a `Sweeper` (started by `start()`, stopped by `shutdown()`), dev auth,
+   `InlineBotRunner`, `SystemClock`, `Random.secure()` ids;
+3. `registry.loadActiveRooms()` (every open room back in memory; each
+   seat's disconnect grace starts at load, §3.5), then listen.
+
+Tests boot the same way (`TestServer.start` calls `bootServer` with a fake
+clock / fast bots / a send tap as needed).
+
+**`RoomControl` additions** (actor side, for `TimerPolicy`):
+- `broadcastState()`: re-sends the current `state` to everyone without a
+  commit. Skip vote changes use it (it replaced a workaround that made an
+  extra commit and reset the voter's timeout count).
+- `autoMove(seat, expectedVersion, {difficulty, countsAsTimeout, unpaced})`:
+  the server plays a move for any seat (`to-<v>` for a human-controlled
+  seat, `bot-<v>` for a bot seat). Skip calls it with `difficulty: easy`
+  (MediumBot), `countsAsTimeout: false`, `unpaced: true`, so the rest of the
+  hand is played with no pacing. Each move is still a normal commit, and the
+  fan-out is batched to **one `state` per trick** (all of that trick's
+  events in it, so `events[].v` can be lower than `stateVersion`). Held
+  events are flushed before any other mailbox command and whenever the
+  mailbox runs empty. `timeoutMove` is the same path with the room's
+  difficulty and `countsAsTimeout: true`.
+- `reclaimAtBoundary(seat)`: sets `pendingReclaim` (or hands back at once
+  at a boundary). The hand-back happens inside the commit that completes
+  the trick, so the bot never moves for that seat after the boundary.
+  `TimerPolicy` uses it for the automatic reclaim after a disconnect
+  takeover. If the player is offline again by then, a fresh grace check
+  runs.
+
+**Shutdown safety.** `ServerApp.shutdown()` stops the sweeper, drains the
+sockets, lets rooms process the disconnects, then `registry.stopAll()`:
+every actor is `stop()`ped (bot, hand-pause and policy timers cancelled,
+policy disposed). A stopped actor refuses every later command, and
+`_commit` refuses to write, so a late timer or bot result of an old server
+can never write to a store (SQLite file) a new server is using. The stored
+rooms stay open for the next boot. Tested in
+`test/integration/restart_timers_test.dart` (every A timer fired after
+shutdown → zero commits; B resumes the match).
+
+**End-to-end** (`test/integration/e2e_sqlite_test.dart`): `bootServer` with
+a SQLite temp file, TimerPolicy, production bots and timers on a
+`FakeClock`, 4 socket clients behind TCP proxies, and the privacy auditor
+on every frame. Steps:
+1. a drop past the 60 s grace → bot takeover;
+2. reconnect mid-trick → hand-back at the trick boundary;
+3. a turn timeout fired at exactly the announced `turnDeadline`;
+4. a Skip vote play-out (unpaced, one state per trick, no lost events);
+5. a server restart mid-match resuming from the SQLite file.
+
+**Deploy:** `tool/deploy/cardgame-server.service` (systemd,
+`Restart=always`, env file), `tool/deploy/cardgame.env.example`,
+`tool/deploy/Caddyfile` (automatic TLS for a DuckDNS name, `/ws` →
+`127.0.0.1:8080`), and the step-by-step guide
+`docs/friends/oracle-setup.md`.

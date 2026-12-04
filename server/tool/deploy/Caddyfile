@@ -1,0 +1,50 @@
+# /etc/caddy/Caddyfile — TLS + wss:// in front of the game server.
+#
+# Replace YOURNAME.duckdns.org with your DuckDNS name (and the e-mail, or
+# delete that line). Caddy gets and renews a Let's Encrypt certificate by
+# itself; it needs ports 80 and 443 open to the internet (OCI security list
+# and the VM firewall) and the DuckDNS name pointing at the VM's public IP.
+#
+#   sudo cp tool/deploy/Caddyfile /etc/caddy/Caddyfile   # then edit
+#   caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#   curl https://YOURNAME.duckdns.org/healthz             # → ok
+#
+# The app connects to  wss://YOURNAME.duckdns.org/ws
+
+{
+	# Let's Encrypt account e-mail (expiry notices). Optional.
+	email you@example.com
+}
+
+YOURNAME.duckdns.org {
+	# The game socket. Caddy proxies WebSocket upgrades automatically and
+	# adds X-Forwarded-For (the server trusts it from loopback).
+	handle /ws {
+		reverse_proxy 127.0.0.1:8080 {
+			# Keep open games' sockets alive for a while when Caddy's config
+			# is reloaded (Caddy ≥ 2.7; verify with `caddy version`).
+			stream_close_delay 5m
+		}
+	}
+
+	# Health checks (also used by uptime monitors).
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /readyz {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Nothing else is served.
+	handle {
+		respond 404
+	}
+
+	log {
+		output file /var/log/caddy/cardgame-access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}

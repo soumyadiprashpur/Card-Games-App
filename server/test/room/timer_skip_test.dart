@@ -1,6 +1,5 @@
 // S3: Skip online (server.md §5.6, RULES.md §10).
 import 'package:cardgame_server/cardgame_server.dart';
-import 'package:cardgame_server/src/room/timer_policy.dart';
 import 'package:cardgame_server/testing.dart';
 import 'package:engine_29/engine_29.dart';
 import 'package:test/test.dart';

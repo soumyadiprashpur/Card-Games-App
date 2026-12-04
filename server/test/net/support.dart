@@ -54,6 +54,8 @@ class TestServer {
     RoomStore? store,
     NetLimits limits = const NetLimits(metricsInterval: Duration.zero),
     RoomPolicyFactory? policyFactory,
+    Clock? clock,
+    BotRunner? bots,
     int seed = 1,
     bool audit = true,
     bool printLogs = false,
@@ -61,13 +63,18 @@ class TestServer {
     final lines = <String>[];
     final auditor = PrivacyAuditor();
     late final TestServer ts;
-    final app = buildServer(
+    // The bin-equivalent boot: store from config (unless given), registry
+    // with TimerPolicy (unless given), open rooms loaded, then listening.
+    final app = await bootServer(
       config,
       store: store,
       policyFactory: policyFactory,
-      bots: InlineBotRunner(botFor: fastTestBot),
+      clock: clock,
+      bots: bots ?? InlineBotRunner(botFor: fastTestBot),
       ids: IdGenerator(Random(seed)),
       limits: limits,
+      address: InternetAddress.loopbackIPv4,
+      port: 0,
       logger: ServerLogger(sink: (l) {
         lines.add(l);
         // ignore: avoid_print
@@ -91,7 +98,6 @@ class TestServer {
       },
     );
     ts = TestServer._(app, lines, auditor);
-    await app.start(address: InternetAddress.loopbackIPv4, port: 0);
     return ts;
   }
 
@@ -462,6 +468,12 @@ class WsPlayer {
     c.send(msg);
     if (rng.nextDouble() < resendProbability) c.send(msg);
     dropAfterSend?.call(this);
+  }
+
+  /// Re-evaluates the last `state` (after [playing] was switched back on).
+  void poke() {
+    final c = client, s = lastState;
+    if (c != null && s != null && !c.isDone) _maybeAct(c, s);
   }
 
   /// Waits until [cond] holds (re-checked on every message).
