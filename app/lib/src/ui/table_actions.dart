@@ -41,7 +41,9 @@ String turnPrompt(
   }
   final forced = ctx.forcedSeventh;
   if (forced != null) {
-    return 'Reveal and play your 7th card (${cardSpoken(forced.card)})';
+    return compact
+        ? 'Play your 7th card (${cardText(forced.card)})'
+        : 'Reveal and play your 7th card (${cardSpoken(forced.card)})';
   }
   final pair = ctx.canClaimPair
       ? '\nYou hold the K and Q of trump: claim the pair'
@@ -238,7 +240,8 @@ Widget _tight(TableCtx ctx) {
       if (hint.isNotEmpty)
         Text(
           hint.split('\n').first,
-          maxLines: 1,
+          // During play the rail has room below for a second line.
+          maxLines: v.phase == Phase.play ? 2 : 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             color: Colors.white,

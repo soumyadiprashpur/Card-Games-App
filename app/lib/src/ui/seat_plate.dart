@@ -202,32 +202,7 @@ class SeatPlate extends StatelessWidget {
       final call = lastCallText(v, seat);
       if (call != null) extra = BidBubble(text: call, big: !compact);
     } else if (v.bidder == seat && v.bid != null) {
-      extra = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(
-          color: Royal.gold,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.gavel, size: 13, color: Royal.velvetDark),
-            const SizedBox(width: 2),
-            Flexible(
-              child: Text(
-                'BID ${v.bid}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Royal.velvetDark,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
+      extra = _BidBadge(bid: v.bid!);
     }
 
     final Widget body;
@@ -280,4 +255,51 @@ class SeatPlate extends StatelessWidget {
       child: Opacity(opacity: passed ? 0.5 : 1, child: body),
     );
   }
+}
+
+/// The bidder's gold badge: gavel + "BID 16", or gavel + "16" where a
+/// narrow plate has no room for the word (never cut to "BI…").
+class _BidBadge extends StatelessWidget {
+  const _BidBadge({required this.bid});
+  final int bid;
+
+  static const _style = TextStyle(
+    color: Royal.velvetDark,
+    fontWeight: FontWeight.w900,
+    fontSize: 12,
+  );
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final full = 'BID $bid';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: full,
+          style: DefaultTextStyle.of(context).style.merge(_style),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      // Padding 6+6, the gavel 13 and its gap 2.
+      final fits = tp.width + 27 <= box.maxWidth;
+      tp.dispose();
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: Royal.gold,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.gavel, size: 13, color: Royal.velvetDark),
+            const SizedBox(width: 2),
+            Text(fits ? full : '$bid', maxLines: 1, style: _style),
+          ],
+        ),
+      );
+    },
+  );
 }

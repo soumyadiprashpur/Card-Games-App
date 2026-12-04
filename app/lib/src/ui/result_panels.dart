@@ -10,33 +10,88 @@ import 'suit_text.dart';
 import 'table_text.dart';
 import 'theme.dart';
 
-class ResultOverlay extends StatelessWidget {
-  const ResultOverlay({super.key, required this.child});
-  final Widget child;
+/// A result card on the velvet: [body] scrolls if it is too tall, while
+/// [actions] (Continue, Play again, Home) stay pinned at the bottom, always
+/// fully visible. On a short screen several actions sit side by side.
+class ResultOverlay extends StatefulWidget {
+  const ResultOverlay({super.key, required this.body, required this.actions});
+  final Widget body;
+  final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Container(
-    color: Royal.velvet,
-    alignment: Alignment.center,
-    padding: const EdgeInsets.all(8),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 400),
-      child: Material(
-        color: Royal.velvetDark,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Royal.trim, width: 2),
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: DefaultTextStyle(
-            style: const TextStyle(color: Royal.textSoft, fontSize: 15),
-            child: child,
+  State<ResultOverlay> createState() => _ResultOverlayState();
+}
+
+class _ResultOverlayState extends State<ResultOverlay> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final short = MediaQuery.sizeOf(context).height < 420;
+    final actions = widget.actions;
+    return Container(
+      color: Royal.velvet,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(8),
+      child: ConstrainedBox(
+        // Wider on a short (landscape) screen, so the text wraps less.
+        constraints: BoxConstraints(maxWidth: short ? 520 : 400),
+        child: Material(
+          color: Royal.velvetDark,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Royal.trim, width: 2),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    padding: EdgeInsets.fromLTRB(16, short ? 12 : 16, 16, 8),
+                    child: DefaultTextStyle(
+                      style: const TextStyle(
+                        color: Royal.textSoft,
+                        fontSize: 15,
+                      ),
+                      child: widget.body,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, short ? 10 : 16),
+                child: short && actions.length > 1
+                    ? Row(
+                        children: [
+                          for (final (i, a) in actions.indexed) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            Expanded(child: a),
+                          ],
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: actions,
+                      ),
+              ),
+            ],
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class HandResultPanel extends ConsumerWidget {
@@ -78,51 +133,8 @@ class HandResultPanel extends ConsumerWidget {
         '${r.scoreChange! > 0 ? '+${r.scoreChange}' : '−${-r.scoreChange!}'}',
       );
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Hand ${r.handNumber}',
-          style: const TextStyle(color: Royal.textMuted, fontSize: 12),
-        ),
-        Text(title, style: Royal.title(22)),
-        const SizedBox(height: 10),
-        if (!r.thrownIn)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: SuitText(
-              trumpResultText(r, h, m.log),
-              style: const TextStyle(
-                color: Royal.gold,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        for (final l in lines)
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
-        const SizedBox(height: 10),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: SixScore(
-                score: r.scores[my],
-                label: 'Your team',
-                width: 24,
-              ),
-            ),
-            Flexible(
-              child: SixScore(
-                score: r.scores[1 - my],
-                label: 'Opponents',
-                alignEnd: true,
-                width: 24,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
+    return ResultOverlay(
+      actions: [
         FilledButton(
           onPressed: busy
               ? null
@@ -130,6 +142,52 @@ class HandResultPanel extends ConsumerWidget {
           child: const Text('Continue'),
         ),
       ],
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Hand ${r.handNumber}',
+            style: const TextStyle(color: Royal.textMuted, fontSize: 12),
+          ),
+          Text(title, style: Royal.title(22)),
+          const SizedBox(height: 10),
+          if (!r.thrownIn)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: SuitText(
+                trumpResultText(r, h, m.log),
+                style: const TextStyle(
+                  color: Royal.gold,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          for (final l in lines)
+            Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: SixScore(
+                  score: r.scores[my],
+                  label: 'Your team',
+                  width: 24,
+                ),
+              ),
+              Flexible(
+                child: SixScore(
+                  score: r.scores[1 - my],
+                  label: 'Opponents',
+                  alignEnd: true,
+                  width: 24,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
@@ -143,37 +201,8 @@ class MatchResultPanel extends ConsumerWidget {
     final busy = ref.watch(gameProvider.select((session) => session.busy));
     final my = Seats.team(m.humanSeat);
     final won = m.state.winnerTeam == my;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Icon(
-          won ? Icons.emoji_events : Icons.sentiment_dissatisfied,
-          size: 56,
-          color: won ? Royal.gold : Royal.textMuted,
-        ),
-        Text(
-          won ? 'You won the match!' : 'You lost the match',
-          textAlign: TextAlign.center,
-          style: Royal.title(24),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: SixScore(score: m.state.scores[my], label: 'Your team'),
-            ),
-            Flexible(
-              child: SixScore(
-                score: m.state.scores[1 - my],
-                label: 'Opponents',
-                alignEnd: true,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
+    return ResultOverlay(
+      actions: [
         FilledButton(
           onPressed: busy
               ? null
@@ -182,6 +211,38 @@ class MatchResultPanel extends ConsumerWidget {
         ),
         TextButton(onPressed: () => context.go('/'), child: const Text('Home')),
       ],
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Icon(
+            won ? Icons.emoji_events : Icons.sentiment_dissatisfied,
+            size: MediaQuery.sizeOf(context).height < 420 ? 40 : 56,
+            color: won ? Royal.gold : Royal.textMuted,
+          ),
+          Text(
+            won ? 'You won the match!' : 'You lost the match',
+            textAlign: TextAlign.center,
+            style: Royal.title(24),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: SixScore(score: m.state.scores[my], label: 'Your team'),
+              ),
+              Flexible(
+                child: SixScore(
+                  score: m.state.scores[1 - my],
+                  label: 'Opponents',
+                  alignEnd: true,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

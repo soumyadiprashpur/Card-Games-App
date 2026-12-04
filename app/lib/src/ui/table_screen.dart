@@ -102,9 +102,9 @@ class _TableScreenState extends ConsumerState<TableScreen> {
     );
     final Widget body;
     if (shown == null && m.awaitingHandAck) {
-      body = ResultOverlay(child: HandResultPanel(m: m));
+      body = HandResultPanel(m: m);
     } else if (shown == null && m.state.phase == Phase.matchEnd) {
-      body = ResultOverlay(child: MatchResultPanel(m: m));
+      body = MatchResultPanel(m: m);
     } else {
       body = LayoutBuilder(
         builder: (context, box) {
@@ -403,10 +403,11 @@ class _PickerPane extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-    // Near the top, so no big empty band opens above the title (spare room
-    // goes below, next to the hand).
+    // Landscape: near the top, so no big empty band opens above the title.
+    // Portrait: centred, so the spare height is shared above and below
+    // instead of leaving one wide band over the hand.
     child: Align(
-      alignment: const Alignment(0, -0.7),
+      alignment: landscape ? const Alignment(0, -0.7) : Alignment.center,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: TrumpPicker(

@@ -2,10 +2,14 @@
 // Flutter SDK): TRUMP slot text never scaled down, one-line privacy
 // captions, trick card size on short phones, and even picker labels.
 import 'package:engine_29/engine_29.dart' hide Card;
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/ui/playing_card.dart';
+import 'package:twentynine/src/game/game_controller.dart';
+import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/ui/trick_area.dart';
+import 'package:twentynine/src/ui/trump_picker.dart';
 import 'package:twentynine/src/ui/trump_slot.dart';
 
 import 'real_fonts.dart';
@@ -237,4 +241,201 @@ void main() {
       }
     });
   }
+
+  // A hand played out by bots from [s]: the result waits to be acknowledged.
+  MatchState handOver(MatchState s) {
+    final hand = s.handNumber;
+    while (s.handNumber == hand && s.phase != Phase.matchEnd) {
+      s = step(s);
+    }
+    return s;
+  }
+
+  MatchState matchOver() {
+    var s = Engine.newMatch(matchSeed: 29, firstDealer: Seats.west);
+    for (var i = 0; i < 20000 && s.phase != Phase.matchEnd; i++) {
+      s = step(s);
+    }
+    expect(s.phase, Phase.matchEnd);
+    return s;
+  }
+
+  /// [button] is fully on screen, outside any scroll area, and tappable.
+  void expectPinned(WidgetTester tester, Finder button, Size size, String why) {
+    expect(button.hitTestable(), findsOneWidget, reason: why);
+    final r = tester.getRect(button);
+    expect(Offset.zero & size, _Contains(r), reason: '$why: $r');
+    expect(
+      find.ancestor(of: button, matching: find.byType(Scrollable)),
+      findsNothing,
+      reason: '$why: never scrolled away',
+    );
+  }
+
+  for (final size in const [
+    Size(700, 284),
+    Size(740, 336),
+    Size(360, 580),
+    Size(390, 844),
+  ]) {
+    testWidgets('result buttons stay pinned and visible at $size', (
+      tester,
+    ) async {
+      // The longest hand results: the 7th card as trump, and a pair shown.
+      final hands = {
+        '7th card': handOver(
+          find2(
+            (seed) => playUntil(
+              southBids(seed, TrumpChoice.seventhCard),
+              (s) => s.trickNumber == 8,
+            ),
+          ),
+        ),
+        'pair': find2((seed) {
+          final s = handOver(southBids(seed, TrumpChoice.hearts));
+          return s.lastHandResult?.pairClaimedBy != null ? s : null;
+        }),
+      };
+      for (final e in hands.entries) {
+        await openTable(tester, e.value, size: size);
+        final button = find.ancestor(
+          of: find.text('Continue'),
+          matching: find.byType(FilledButton),
+        );
+        expectPinned(tester, button, size, e.key);
+        expect(tester.takeException(), isNull, reason: e.key);
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump();
+        expect(
+          containerOf(tester).read(gameProvider).match!.awaitingHandAck,
+          isFalse,
+          reason: '${e.key}: Continue works',
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+
+      final end = matchOver();
+      setScreen(tester, size);
+      await tester.pumpWidget(
+        appWith(
+          MemoryLocalStore(),
+          initial: saved(
+            end,
+            acknowledgedHand: end.lastHandResult!.handNumber - 1,
+          ),
+        ),
+      );
+      await tester.pump();
+      // The last hand's result first, then the match result.
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('the match'), findsOneWidget);
+      for (final label in ['Play again', 'Home']) {
+        final button = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        );
+        expectPinned(tester, button, size, label);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  /// Every text under [of] that is cut short (ellipsis or lost lines).
+  List<String> cutTexts(WidgetTester tester, Finder of) => [
+    for (final e
+        in find.descendant(of: of, matching: find.byType(RichText)).evaluate())
+      if ((e.renderObject! as RenderParagraph).didExceedMaxLines)
+        (e.widget as RichText).text.toPlainText(),
+  ];
+
+  for (final size in const [Size(740, 336), Size(700, 284)]) {
+    testWidgets('the forced 7th-card hint is never cut at $size', (
+      tester,
+    ) async {
+      await openTable(tester, southForcedSeventh(), size: size);
+      await tester.pump(const Duration(milliseconds: 300));
+      final hint = find.textContaining('Play your 7th card');
+      expect(hint, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(hint).didExceedMaxLines,
+        isFalse,
+        reason: tester.widget<Text>(hint).data,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final size in const [Size(360, 580), Size(360, 640)]) {
+    testWidgets("the bidder's BID badge is never cut at $size", (tester) async {
+      final states = {
+        'East bid': find2(
+          (seed) => playUntil(
+            eastBidsPlay(seed, TrumpChoice.hearts),
+            (s) => s.turn == Seats.south,
+          ),
+        ),
+        'public hearts': botRevealedThenSouth(TrumpChoice.hearts),
+        'East doubling': eastBidsUntilSouthDoubles(4, TrumpChoice.spades),
+      };
+      for (final e in states.entries) {
+        await openTable(tester, e.value, size: size);
+        await tester.pump(const Duration(milliseconds: 300));
+        final plate = find.byKey(const ValueKey('plate-${Seats.east}'));
+        if (e.key.startsWith('East')) {
+          expect(
+            find.descendant(of: plate, matching: find.byIcon(Icons.gavel)),
+            findsOneWidget,
+            reason: e.key,
+          );
+        }
+        for (final seat in const [0, 1, 2, 3]) {
+          final p = find.byKey(ValueKey('plate-$seat'));
+          if (p.evaluate().isEmpty) continue;
+          expect(cutTexts(tester, p), isEmpty, reason: '${e.key}, seat $seat');
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  for (final size in const [Size(412, 915), Size(390, 844), Size(360, 580)]) {
+    testWidgets('the portrait picker is centred in its pane at $size', (
+      tester,
+    ) async {
+      await openTable(tester, southPicking(), size: size);
+      final picker = find.byType(TrumpPicker);
+      final pane = tester.getRect(
+        find.ancestor(of: picker, matching: find.byType(Align)).first,
+      );
+      final r = tester.getRect(picker);
+      final above = r.top - pane.top;
+      final below = pane.bottom - r.bottom;
+      expect(above, greaterThanOrEqualTo(0));
+      expect(below, greaterThanOrEqualTo(0));
+      expect((above - below).abs(), lessThan(2), reason: '$above vs $below');
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+class _Contains extends Matcher {
+  const _Contains(this.inner);
+  final Rect inner;
+
+  @override
+  bool matches(Object? item, Map<dynamic, dynamic> matchState) {
+    final outer = item! as Rect;
+    return inner.left >= outer.left - 0.01 &&
+        inner.top >= outer.top - 0.01 &&
+        inner.right <= outer.right + 0.01 &&
+        inner.bottom <= outer.bottom + 0.01;
+  }
+
+  @override
+  Description describe(Description d) => d.add('contains $inner');
 }
