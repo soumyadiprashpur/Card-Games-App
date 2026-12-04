@@ -2,7 +2,13 @@
 
 Tracks progress against [PLAN.md](PLAN.md). Tick an item (`[x]`) when it's done and verified.
 
-**Status (2026-12-03):** Rules v2.0 (bidding duel, 6 trump options, Skip) and the royal maroon & gold redesign are done and running on the emulator. Milestone 2 (offline APK) is nearly done: still open are a full airplane-mode match and sharing the APK with testers. Still waiting on you: the final application ID and rules sign-off by your players.
+**Status (2026-12-04):**
+- **Plan v3 is verified on the emulator:** the table is clearer, the TRUMP card shows "Only you know" / "Revealed to all", and the difficulties are Easy/Hard with a strong HardBot.
+- **Tests:** engine 87, app 146.
+- **In progress:** a few last small-screen refixes.
+- **Waiting on you:** the play-with-friends plan (`docs/PLAN-friends.md`) is ready for your review.
+
+(Earlier, 2026-12-03: rules v2.0 and the royal maroon & gold redesign were done.) Milestone 2 (offline APK) is nearly done: still open are a full airplane-mode match and sharing the APK with testers. Still waiting on you: the final application ID and rules sign-off by your players.
 
 ---
 
@@ -50,7 +56,7 @@ All 87 tests passed twice (29–35 s) and `dart analyze` reports no issues.
 - [ ] Re-run the golden tests after your players confirm the ⚠ defaults. Any rule they change needs an engine update.
 
 ## Milestone 2: Offline APK
-App tests: 47 passing (`flutter test`); `flutter analyze` reports no issues.
+App tests: 146 passing (`flutter test`, 2026-12-04); `flutter analyze` reports no issues.
 - [x] Flutter `app/` project created (placeholder ID `com.example.twentynine`, home-screen name "29 Card Game")
 - [x] Riverpod and go_router set up. **Change from the plan:** Isar is replaced by atomic JSON files (write to a temp file, then rename), because Isar is unmaintained and often breaks with new Android build tools. It gives the same guarantee that a move and its snapshot are saved together.
 - [x] Opens straight into guest play (no login, no network); a match in progress opens directly on the table
@@ -78,13 +84,24 @@ App tests: 47 passing (`flutter test`); `flutter analyze` reports no issues.
 
 See [the v3 acceptance checks](docs/PLAN-v3-ui-bots.md#f-verification-checklist) and [the handoff](HANDOFF.md).
 
-- [ ] Verify all trump states: bidder-only, hidden from other seats, public reveal, Joker, and forced 7th card.
-- [ ] Verify collection timing, including trick 8, and the finished-hand result screen.
-- [ ] Verify bid bubbles, hand points, numeric scores beside the sixes, Last trick and Skip in both orientations.
-- [ ] Verify Easy/Hard seat assignments and compatibility with old Medium saves.
-- [x] Run seat-swapped Hard-versus-Medium matches on held-out seeds, check decision times and run the hidden-information tests. The audited defaults won 18/20 against Medium on seeds 53300–53309. Desktop Dart JIT averaged 12.6 ms per non-forced decision, with a 116.9 ms maximum.
-- [x] Run both analyzers and full suites on the updated code: 81 Dart tests and 47 Flutter tests pass. Full-match widgets were exercised at 360×740, 412×915, 740×360 and 915×412.
-- [ ] Install and test the final APK on the emulator.
+- [x] All trump states verified on the emulator (2026-12-04): bidder-only ("🔒 Only you know" with the suit named), hidden from other seats, public reveal ("👁 Revealed to all", by whom and in which trick), Joker, and forced 7th card. Checked in portrait, landscape, 360×640 and 740×336.
+- [x] Collection timing, including trick 8 (the banner shows before the result), and the finished-hand result screen.
+- [x] Bid bubbles, hand points, scores beside the sixes, Last trick and Skip in both orientations.
+- [x] Easy/Hard seat assignments (Easy: partner Hard, opponents Medium; Hard: all Hard) and loading old Medium saves as Hard. Covered by difficulty and controller tests.
+- [x] Seat-swapped Hard-versus-Medium matches on held-out seeds, decision times, and the hidden-information tests:
+  - The audited defaults won 18/20 against Medium on seeds 53300–53309.
+  - Desktop: 12.6 ms average and 116.9 ms maximum per decision.
+  - **On the emulator:** a bot move every 0.8–0.9 s, including the 800 ms delay.
+- [x] Full audit → fix → verify round (`docs/audit/`, `docs/PLAN-v3-fixes.md`): engine 14, app logic 22 and UI 34 findings, a gap review, and two device rounds.
+  - **Results:** engine **87/87**, app **146/146** (run twice), analysis clean.
+  - **App-logic fixes:** errors show a Retry banner; saves are serialised; corrupt saves never crash; bots pause in the background; stats are recorded once.
+  - **Pace:** about 1 s between tricks, down from 1.75 s.
+- [x] Final APK installed and tested on the emulator: 9/9 scripted device checks pass; Hard mode has no crash; restart resumes.
+- [ ] Last small-screen refixes (in progress):
+  - the privacy chip flash for non-bidders;
+  - the trick card vs the TRUMP card, and the double prompt, at 360×640;
+  - small-landscape status line, bidding box, 7th-card banner and play hint;
+  - picker spacing and faint score cards.
 
 ## Milestone 2b: Signed Play build + closed testing
 - [ ] Google Play Developer account created
