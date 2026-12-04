@@ -31,12 +31,15 @@ String? roomRouteFor(
   if (room.status == RoomStatus.playing) return onTable ? null : table;
   if (room.status != RoomStatus.lobby || !onTable) return null;
   // Lobby status while on the table: the match ended. Stay on its result
-  // until this player votes for a rematch or (the host) goes back to the
-  // lobby. Seats' `ready` flags are not used for this: a server may leave
-  // every seat ready after the match, which would skip the result.
+  // until this player votes for a rematch (the server resets every `ready`
+  // at match end, so `awaitingRematchVote` turns false with my vote) or
+  // (the host) goes back to the lobby. The local done flag ([resultDone])
+  // also covers the moment before the server's room update arrives.
   final m = s.match;
   if (m == null) return lobby;
-  if (m.matchOver && resultDone == matchKey(m)) return lobby;
+  if (m.matchOver && (!s.awaitingRematchVote || resultDone == matchKey(m))) {
+    return lobby;
+  }
   // A lobby snapshot racing ahead of the final state: stay.
   return null;
 }

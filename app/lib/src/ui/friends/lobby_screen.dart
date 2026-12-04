@@ -11,10 +11,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../online/online_room_controller.dart';
 import '../../online/protocol.dart';
 import '../../online/room_socket.dart';
+import '../countdown.dart';
 import '../theme.dart';
 import 'friends_hub.dart' show botLabel;
 import 'friends_providers.dart';
 import 'friends_widgets.dart';
+import 'host_change_toast.dart';
 
 /// Where a seat sits on screen, seen from [mySeat] (engine seats run
 /// counter-clockwise: the next seat is on your right).
@@ -329,50 +331,52 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     final short = size.height < 500 && size.width > size.height;
     final code = room?.code ?? widget.code;
 
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leave();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: short ? 48 : null,
-          leading: BackButton(onPressed: _leave),
-          titleSpacing: 0,
-          title: Semantics(
-            label: 'Room ${spokenRoomCode(code)}',
-            excludeSemantics: true,
-            child: Text('Room ${formatRoomCode(code)}'),
-          ),
-          actions: [
-            IconButton(
-              key: const ValueKey('copy-code'),
-              tooltip: 'Copy code',
-              icon: const Icon(Icons.copy),
-              onPressed: () => _copy(code),
+    return HostChangeToast(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _leave();
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            toolbarHeight: short ? 48 : null,
+            leading: BackButton(onPressed: _leave),
+            titleSpacing: 0,
+            title: Semantics(
+              label: 'Room ${spokenRoomCode(code)}',
+              excludeSemantics: true,
+              child: Text('Room ${formatRoomCode(code)}'),
             ),
-            IconButton(
-              key: const ValueKey('share-invite'),
-              tooltip: 'Share invite',
-              icon: const Icon(Icons.share),
-              onPressed: () => _share(code),
-            ),
-            // Landscape: Leave sits up here so the side panel fits.
-            if (short && room != null)
-              TextButton.icon(
-                key: const ValueKey('leave-room'),
-                icon: const Icon(Icons.logout),
-                label: const Text('Leave room'),
-                onPressed: _leave,
+            actions: [
+              IconButton(
+                key: const ValueKey('copy-code'),
+                tooltip: 'Copy code',
+                icon: const Icon(Icons.copy),
+                onPressed: () => _copy(code),
               ),
-          ],
-        ),
-        body: SafeArea(
-          child: room == null || state.mySeat == null
-              ? _NotInRoom(state: state, code: code, onLeave: _leave)
-              : short
-              ? _landscape(state, room)
-              : _portrait(state, room),
+              IconButton(
+                key: const ValueKey('share-invite'),
+                tooltip: 'Share invite',
+                icon: const Icon(Icons.share),
+                onPressed: () => _share(code),
+              ),
+              // Landscape: Leave sits up here so the side panel fits.
+              if (short && room != null)
+                TextButton.icon(
+                  key: const ValueKey('leave-room'),
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Leave room'),
+                  onPressed: _leave,
+                ),
+            ],
+          ),
+          body: SafeArea(
+            child: room == null || state.mySeat == null
+                ? _NotInRoom(state: state, code: code, onLeave: _leave)
+                : short
+                ? _landscape(state, room)
+                : _portrait(state, room),
+          ),
         ),
       ),
     );
@@ -384,10 +388,23 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
       if (!state.online)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: ConnectionLine(
-            status: state.connection,
-            onRetry: _ctrl.reconnectNow,
-          ),
+          child: state.connection == ConnectionStatus.reconnecting
+              ? Countdown(
+                  until: state.nextRetryAt,
+                  builder: (context, left) => ConnectionLine(
+                    key: const ValueKey('lobby-reconnect'),
+                    status: state.connection,
+                    text: state.serverUnreachable
+                        ? '$cantReachServer. '
+                              '${unreachableDetail(state.reconnectAttempt, left)}'
+                        : reconnectingText(state.reconnectAttempt, left),
+                    onRetry: _ctrl.reconnectNow,
+                  ),
+                )
+              : ConnectionLine(
+                  status: state.connection,
+                  onRetry: _ctrl.reconnectNow,
+                ),
         ),
       if (text != null)
         Padding(
@@ -475,6 +492,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     final lobby = room.status == RoomStatus.lobby;
     final busy = state.busy || !state.online;
     final postMatch = room.matchNo > 0;
+    final closesAt = state.roomClosesAtLocal;
 
     // Start rule (server): every other human is ready and connected.
     final waitingFor = <String>[
@@ -599,6 +617,36 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
           onPressed: _leave,
         ),
       ],
+      // When the room closes: a note under the buttons, so they stay on
+      // screen on a short phone.
+      if (lobby && closesAt != null)
+        Countdown(
+          until: DateTime.fromMillisecondsSinceEpoch(closesAt),
+          builder: (context, left) {
+            final text = roomClosingText(
+              left,
+              because: room.closesBecause,
+              postMatch: postMatch,
+            );
+            if (text == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.schedule, size: 16, color: Royal.gold),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      text,
+                      key: const ValueKey('room-closes'),
+                      style: const TextStyle(fontSize: 14, color: Royal.gold),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
     ];
   }
 }

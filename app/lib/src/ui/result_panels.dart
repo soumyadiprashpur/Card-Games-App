@@ -145,13 +145,30 @@ class HandResultPanel extends ConsumerWidget {
     final linkDown =
         link == ConnectionStatus.reconnecting ||
         link == ConnectionStatus.offline;
+    // Online: "Ready 2/4" (who pressed Continue); once I did, the panel
+    // stays until the others are ready or the pause ends.
+    final ready = model.online?.handReady;
+    final waiting = ready?.mine ?? false;
+    final continueLabel = waiting
+        ? 'Waiting for others (${ready!.fraction})…'
+        : ready != null && ready.total > 1
+        ? 'Continue · Ready ${ready.fraction}'
+        : 'Continue';
     return ResultOverlay(
       actions: [
         FilledButton(
-          onPressed: canContinue
+          key: const ValueKey('hand-continue'),
+          onPressed: canContinue && !waiting
               ? () => ref.read(matchCommandsProvider).acknowledgeHand()
               : null,
-          child: const Text('Continue'),
+          // Online counts make the label longer: scale it down on a narrow
+          // screen rather than cut it.
+          child: ready == null
+              ? const Text('Continue')
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(continueLabel, maxLines: 1),
+                ),
         ),
       ],
       body: Column(
@@ -253,13 +270,27 @@ class MatchResultPanel extends ConsumerWidget {
       final MatchResultExits c when c.canReturnToLobby => c,
       _ => null,
     };
+    // Online: "Rematch 2/3" once someone voted; disabled after my vote.
+    final votes = model.online?.rematch;
+    final voted = votes?.mine ?? false;
+    final playLabel = !online
+        ? 'Play again'
+        : votes != null && votes.done > 0 && votes.total > 1
+        ? 'Rematch ${votes.fraction}'
+        : 'Rematch';
     return ResultOverlay(
       actions: [
         FilledButton(
-          onPressed: busy
+          key: const ValueKey('play-again'),
+          onPressed: busy || voted
               ? null
               : () => ref.read(matchCommandsProvider).playAgain(),
-          child: Text(online ? 'Rematch' : 'Play again'),
+          child: votes == null
+              ? Text(playLabel)
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(playLabel, maxLines: 1),
+                ),
         ),
         if (lobby != null)
           OutlinedButton(

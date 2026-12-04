@@ -126,7 +126,7 @@ createRoom ──► LOBBY ──start──► PLAYING ──matchEnd──► 
 | **Lobby** | `sit{seat}` moves yourself to an empty seat. The host can `swap{a,b}` (any two seats, which also swaps teams), `kick{playerId}` and `setBots{botDifficulty}`. Each human toggles `ready{ready}`. The host counts as ready. |
 | **Start** | Host only. Needs every seated human `ready` and connected. Empty seats become bots of `botDifficulty`. The server creates `Engine.newMatch(matchSeed: secure random 32-bit, firstDealer: random 0–3)`, sets status `playing` and commits. The seed never leaves the server (`SeatView` hides it). |
 | **Play** | `action` messages go through the actor (§3.3). Bots and timers use the same path. |
-| **Hand end** | The engine deals the next hand at once and keeps `lastHandResult`. The server enforces a **hand pause**: no bot move and no turn timer until every connected human sends `handAck{handNumber}`, or **8 s** pass, whichever comes first. |
+| **Hand end** | The engine deals the next hand at once and keeps `lastHandResult`. The server enforces a **hand pause**: no bot move and no turn timer until every connected human sends `handAck{handNumber}` (the pause then ends early), or **15 s** pass, whichever comes first. |
 | **Match end** | `phase == matchEnd`: `teamWins` is updated and status goes back to `lobby` with the same seats. All `ready` flags reset, except that bots stay bots. Each human sees results plus [Rematch] (sends `ready{true}`) or [Leave]. The host's `start` begins the next match with a fresh seed and `firstDealer` rotated by 1. |
 | **Leave** | `leave`. In the lobby the seat empties. During play the seat becomes a bot for the rest of the match (`leftMatch=true`), and that uid **cannot** reclaim it. This is different from a disconnect. If the host leaves, see §5.4. |
 | **Close** | Any of: no seated human connected for **15 min** (lobby or playing); a post-match lobby idle for **15 min**; room age over **12 h**; the last human leaves. On close: send `roomClosed{reason}`, close sockets, free the code, set `status=closed`, `expireAt = now + 24 h`. |
@@ -312,7 +312,7 @@ UI strings such as "West revealed trump" are built by the client from these even
 | `botDelay` | 700 ms (+0–300 ms jitter) | Pacing so humans can follow |
 | `trickHold` | 1,200 ms after the 4th card | Matches the client's collect animation (app.md §4.6) |
 | `revealPause` | 1,200 ms after a reveal before the next bot move | app.md §4.6 |
-| `handPause` | until all `handAck`s, maximum 8 s | §3.2 |
+| `handPause` | until all `handAck`s, maximum 15 s (`HAND_PAUSE_MS`) | §3.2 |
 | `roomIdleClose` | 15 min with no connected human | §3.2 |
 
 ### 5.2 Disconnect and reconnect

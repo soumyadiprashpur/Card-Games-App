@@ -8,7 +8,7 @@ enough to drive the same screen. See docs/friends/app.md §4.1.
 
 | File | What |
 |---|---|
-| `table_model.dart` | The contract: `TableModel`, `MatchCommands`, `SeatLabels`, `OnlineExtras`, `OnlineSeat`, `ConnectionStatus`. Pure data, no Riverpod. |
+| `table_model.dart` | The contract: `TableModel`, `MatchCommands`, `SeatLabels`, `OnlineExtras`, `OnlineSeat`, `VoteCount`, `ConnectionStatus`. Pure data, no Riverpod. |
 | `table_source.dart` | `tableModelProvider` and `matchCommandsProvider`. Both default to offline. Import this file from widgets. |
 | `offline_table_source.dart` | `offlineTableModel(GameSession, canSkip:)` and `OfflineMatchCommands`, which wrap `gameProvider`. |
 
@@ -55,14 +55,14 @@ A new immutable snapshot every time anything changes. Field by field:
 | `view` (`SeatView`) | `Engine.viewFor(collectingState ?? state, humanSeat)` | The latest authoritative `state.view`. While collecting, the presentation view `SeatView.presentCompletedTrick(prev, next, lastEvent)`. |
 | `legal` (`List<Move>`) | `Engine.legalActions` when it is my turn, not collecting and no result waiting; else `[]` | The server's `state.legal`, but `[]` while `collecting`, while `awaitingHandAck`, or while a move is pending. **Only this list enables controls.** |
 | `collecting` | `collectingState != null` | `true` for the 950 ms collection hold (`trickPauseProvider`). Queue `state` messages that arrive meanwhile and apply them in order afterwards. |
-| `awaitingHandAck` | the saved hand result is not yet acknowledged | A new `lastHandResult` came in and I haven't sent `ready` for it. Clear it when the next hand's view arrives. |
+| `awaitingHandAck` | the saved hand result is not yet acknowledged | During the server's hand-end pause: I haven't sent `handAck` yet (`handToAck`), or I have and others are still reading (only when the server reports `handAck`; my own ack is remembered in `ackedHandProvider` until the server lists me). Closes when the pause ends. |
 | `busy` | `GameSession.busy` | Input locked: a pending action, reconnecting, or a bot playing for me. |
-| `canSkip` | `GameController.canSkip` | `false` until the server supports Skip votes. |
+| `canSkip` | `GameController.canSkip` | `state.canSkip`. The vote count is in `online.skip`. |
 | `error` | `GameSession.error` | A sentence for the cream banner (its Retry calls `retry()`), or `null`. |
 | `subtitle` | `'Easy bots'` | `'Room 482913'`. Shown as "Hand n · subtitle". |
 | `handResultRevealForced` | `resultRevealForced(r, log)` (log for old saves) | `view.lastHandResult?.revealForced ?? false`. |
 | `labels` (`SeatLabels`) | `SeatLabels(humanSeat)`: You / Partner / East / West | `SeatLabels(mySeat, names: [...4 names by seat])`. My seat is still "You". Plates then add a "Partner" / "Opp." tag. |
-| `online` (`OnlineExtras?`) | `null` (nothing extra is drawn) | `connection` (header dot), `seats[i].connected` / `.botControlled` (plate dot, "Bot · for Rahul"), `turnDeadline` (on the **local** clock, offset already applied) and `turnLimit` (gold/red ring on the on-turn plate). |
+| `online` (`OnlineExtras?`) | `null` (nothing extra is drawn) | `connection` (header dot), `seats[i].connected` / `.botControlled` (plate dot, "Bot · for Rahul"), `turnDeadline` (on the **local** clock, offset already applied) and `turnLimit` (the server's `turnLimitMs`; the 45 s / 30 s phase default only for an older server) for the gold/red ring. `VoteCount`s (`done`, `total`, `mine`, `complete`): `handReady` ("Continue · Ready 2/4", then "Waiting for others (2/4)…"), `skip` ("Skip 1/2", disabled after my vote, "Skipping…" when complete), `rematch` ("Rematch 2/3", post-match lobby only). `reconnectAttempt` / `nextRetryAt` / `serverUnreachable` for the reconnect banner. |
 
 `TableModel.none(error: ...)` means there is nothing to draw: offline, no
 match; online, not joined or synced yet. The table then shows only the error
@@ -75,6 +75,15 @@ normally cover this state before `TableScreen` is shown.
 
 - The Hand Result panel is shown when `awaitingHandAck && !collecting`. The
   Match Result panel is shown when `matchOver`.
+- Online extras that the table draws: the reconnect banner ("Reconnecting…
+  attempt 3 · retrying in 4 s", ticking; "Can't reach the server" with Retry
+  when `serverUnreachable`), the vote counts above, and the host-change toast
+  (`OnlineTableScope` wraps the table in `HostChangeToast`, which shows
+  `hostChange.message` once and calls `clearHostChange()`; the lobby does
+  the same).
+- Online labels that grow ("Continue · Ready 2/4", "Skipping…", "Rematch
+  2/3") scale down on a narrow screen instead of being cut. Offline labels
+  and widgets are unchanged.
 - On a change from `collecting` to `awaitingHandAck` for the same hand, with
   `revealTrick == 8` and `handResultRevealForced`, `TableScreen` keeps the
   finished-trick view up for `lastTrickRevealHold` (1.5 s), then shows the
@@ -88,8 +97,8 @@ normally cover this state before `TableScreen` is shown.
 | Method | Offline | Online |
 |---|---|---|
 | `Future<String?> play(Move)` | `GameController.play` | Guard (`busy`, `move ∉ legal`), set pending, send `action{actionId, expectedVersion, move}`. Return `null` once sent or accepted, or the rejection reason (shown in a SnackBar). |
-| `Future<void> acknowledgeHand()` | saves the acknowledgement | send `ready{handNumber}` |
-| `Future<void> skip()` | `skipToHandEnd` | Skip vote (later) |
+| `Future<void> acknowledgeHand()` | saves the acknowledgement | `ackHand()` (sends `handAck`), and remembers the hand in `ackedHandProvider` |
+| `Future<void> skip()` | `skipToHandEnd` | `skipVote(true)` |
 | `Future<void> retry()` | `GameController.retry` | reconnect now, or resend the pending action |
 | `void clearError()` | `GameController.clearError` | clear the banner |
 | `Future<void> playAgain()` | `newMatch(sameDifficulty)` | `rematchVote` |

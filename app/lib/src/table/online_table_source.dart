@@ -17,13 +17,17 @@ import '../game/providers.dart' show trickCollectionDuration;
 import '../online/online_room_controller.dart';
 import '../online/protocol.dart';
 import '../online/room_socket.dart' as net;
+import '../ui/friends/host_change_toast.dart';
 import '../ui/table_ctx.dart'
     show MatchResultExits, SeatReclaimer, trickCollectedProvider;
 import 'table_source.dart';
 
 /// The online table's model, from [onlineRoomProvider].
 final onlineTableModelProvider = Provider<TableModel>(
-  (ref) => onlineTableModel(ref.watch(onlineRoomProvider)),
+  (ref) => onlineTableModel(
+    ref.watch(onlineRoomProvider),
+    ackedHand: ref.watch(ackedHandProvider),
+  ),
 );
 
 /// The online table's commands, sent through [onlineRoomProvider].
@@ -32,6 +36,7 @@ final onlineMatchCommandsProvider = Provider<MatchCommands>(
     () => ref.read(onlineRoomProvider.notifier),
     () => ref.read(onlineRoomProvider),
     onResultDone: (key) => ref.read(matchResultDoneProvider.notifier).set(key),
+    onHandAcked: (key) => ref.read(ackedHandProvider.notifier).set(key),
   ),
 );
 
@@ -55,11 +60,30 @@ final matchResultDoneProvider = NotifierProvider<MatchResultDone, String?>(
   MatchResultDone.new,
 );
 
+/// Identifies one hand's result: `roomId:matchNo#hand`.
+String handKey(OnlineMatch m, int hand) => '${matchKey(m)}#$hand';
+
+/// The hand ([handKey]) whose result I pressed Continue for. The room
+/// controller forgets its `handToAck` at once; this keeps the panel up as
+/// "Waiting for others" until the server's `handAck` lists me and the
+/// pause ends.
+class AckedHand extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? key) {
+    if (state != key) state = key;
+  }
+}
+
+final ackedHandProvider = NotifierProvider<AckedHand, String?>(AckedHand.new);
+
 /// An RTT at or above this shows "Slow connection" (app.md §3.1).
 const slowRtt = Duration(milliseconds: 300);
 
-/// The full turn time when only the deadline is known (the server's
-/// defaults: 45 s to choose trump, 30 s otherwise).
+/// The full turn time from an older server that sends only the deadline
+/// (its defaults: 45 s to choose trump, 30 s otherwise). Newer servers send
+/// `turnLimitMs` ([OnlineRoomState.turnLimit]), which wins.
 Duration turnLimitFor(Phase phase) => phase == Phase.trumpSelect
     ? const Duration(seconds: 45)
     : const Duration(seconds: 30);
@@ -129,20 +153,43 @@ SeatView presentationView(OnlineMatch m) {
   return view;
 }
 
-/// Whether the result of the hand that just ended should show: the server
-/// holds the hand-end pause (`pauseUntil`) and I have not sent `handAck`
-/// for it. It closes when I acknowledge or the next hand starts.
-bool awaitingHandAck(OnlineRoomState s) {
+/// "Ready 2/4" during the hand-end pause: who pressed Continue, among the
+/// connected humans. [ackedHand] is my own local acknowledgement
+/// ([ackedHandProvider]): it counts before the server's `handAck` lists me.
+/// `null` outside the pause or from an older server.
+VoteCount? handReady(OnlineRoomState s, {String? ackedHand}) {
   final m = s.match;
-  return m != null &&
-      s.handToAck != null &&
-      m.pauseUntil != null &&
-      !m.matchOver &&
-      m.view.lastHandResult != null;
+  final a = s.handAck;
+  final me = s.mySeat;
+  if (m == null || a == null || me == null) return null;
+  final serverHas = a.acked.contains(me);
+  final mine = serverHas || ackedHand == handKey(m, a.hand);
+  final total = a.needed.length;
+  var done = a.acked.where(a.needed.contains).length;
+  if (mine && !serverHas && a.needed.contains(me)) done++;
+  return VoteCount(done: done > total ? total : done, total: total, mine: mine);
 }
 
-/// The [TableModel] for [s] (pure; tests call it directly).
-TableModel onlineTableModel(OnlineRoomState s) {
+/// Whether the result of the hand that just ended should show: the server
+/// holds the hand-end pause (`pauseUntil`) and either I have not sent
+/// `handAck` for it, or I have and others are still reading ("Waiting for
+/// others", only with a server that reports `handAck`). It closes when the
+/// pause ends (everyone is ready, or time ran out); with an older server,
+/// as soon as I acknowledge.
+bool awaitingHandAck(OnlineRoomState s, {String? ackedHand}) {
+  final m = s.match;
+  if (m == null || m.pauseUntil == null || m.matchOver) return false;
+  final r = m.view.lastHandResult;
+  if (r == null) return false;
+  if (s.handToAck != null) return true;
+  final a = s.handAck;
+  if (a == null || a.hand != r.handNumber) return false;
+  return handReady(s, ackedHand: ackedHand)?.mine ?? false;
+}
+
+/// The [TableModel] for [s] (pure; tests call it directly). [ackedHand]:
+/// see [ackedHandProvider].
+TableModel onlineTableModel(OnlineRoomState s, {String? ackedHand}) {
   final m = s.match;
   final me = s.mySeat;
   final room = s.room;
@@ -151,15 +198,20 @@ TableModel onlineTableModel(OnlineRoomState s) {
   }
   final collecting = s.collecting;
   final view = collecting ? presentationView(m) : m.view;
-  final awaiting = awaitingHandAck(s);
+  final awaiting = awaitingHandAck(s, ackedHand: ackedHand);
   final deadline = s.turnDeadlineLocal;
   final showClock = deadline != null && !collecting && !awaiting;
   Duration? limit;
   if (showClock) {
-    limit = turnLimitFor(m.view.phase);
-    final given = Duration(milliseconds: m.turnDeadline! - m.serverNow);
-    if (given > limit) limit = given;
+    limit = s.turnLimit;
+    if (limit == null || limit <= Duration.zero) {
+      limit = turnLimitFor(m.view.phase);
+      final given = Duration(milliseconds: m.turnDeadline! - m.serverNow);
+      if (given > limit) limit = given;
+    }
   }
+  final skip = s.skip;
+  final (votes, voters) = s.rematchVotes;
   return TableModel(
     view: view,
     legal: awaiting ? const [] : s.legal,
@@ -184,6 +236,20 @@ TableModel onlineTableModel(OnlineRoomState s) {
           ? DateTime.fromMillisecondsSinceEpoch(deadline)
           : null,
       turnLimit: limit,
+      handReady: awaiting ? handReady(s, ackedHand: ackedHand) : null,
+      skip: skip == null
+          ? null
+          : VoteCount(
+              done: skip.count,
+              total: skip.needed.length,
+              mine: s.mySkipVote,
+            ),
+      rematch: m.matchOver && room.status == RoomStatus.lobby
+          ? VoteCount(done: votes, total: voters, mine: s.myReady)
+          : null,
+      reconnectAttempt: s.reconnectAttempt,
+      nextRetryAt: s.nextRetryAt,
+      serverUnreachable: s.serverUnreachable,
     ),
   );
 }
@@ -191,7 +257,12 @@ TableModel onlineTableModel(OnlineRoomState s) {
 /// The table's commands, sent to the room controller.
 class OnlineMatchCommands
     implements MatchCommands, SeatReclaimer, MatchResultExits {
-  OnlineMatchCommands(this._controller, this._state, {this.onResultDone});
+  OnlineMatchCommands(
+    this._controller,
+    this._state, {
+    this.onResultDone,
+    this.onHandAcked,
+  });
 
   final OnlineRoomController Function() _controller;
   final OnlineRoomState Function() _state;
@@ -200,6 +271,9 @@ class OnlineMatchCommands
   /// with its result (Rematch, Back to lobby): the room screens then move
   /// to the lobby.
   final void Function(String key)? onResultDone;
+
+  /// Called with the [handKey] of the result I pressed Continue for.
+  final void Function(String key)? onHandAcked;
 
   void _resultDone() {
     final m = _state().match;
@@ -210,7 +284,13 @@ class OnlineMatchCommands
   Future<String?> play(Move move) => _controller().play(move);
 
   @override
-  Future<void> acknowledgeHand() async => _controller().ackHand();
+  Future<void> acknowledgeHand() async {
+    final s = _state();
+    final m = s.match;
+    final hand = s.handToAck ?? m?.view.lastHandResult?.handNumber;
+    if (m != null && hand != null) onHandAcked?.call(handKey(m, hand));
+    _controller().ackHand();
+  }
 
   @override
   Future<void> skip() async => _controller().skipVote(true);
@@ -355,17 +435,19 @@ class _OnlineTableScopeState extends ConsumerState<OnlineTableScope> {
         _room.ackHand();
       }
     });
-    return ProviderScope(
-      overrides: [
-        tableModelProvider.overrideWith(
-          (ref) => ref.watch(onlineTableModelProvider),
-        ),
-        matchCommandsProvider.overrideWith(
-          (ref) => ref.watch(onlineMatchCommandsProvider),
-        ),
-        trickCollectedProvider.overrideWithValue(_release),
-      ],
-      child: widget.child,
+    return HostChangeToast(
+      child: ProviderScope(
+        overrides: [
+          tableModelProvider.overrideWith(
+            (ref) => ref.watch(onlineTableModelProvider),
+          ),
+          matchCommandsProvider.overrideWith(
+            (ref) => ref.watch(onlineMatchCommandsProvider),
+          ),
+          trickCollectedProvider.overrideWithValue(_release),
+        ],
+        child: widget.child,
+      ),
     );
   }
 }

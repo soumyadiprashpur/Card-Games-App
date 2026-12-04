@@ -54,15 +54,25 @@ class StatusDot extends StatelessWidget {
 
 /// "● Online" / "Can't reach the game server…" [Retry].
 class ConnectionLine extends StatelessWidget {
-  const ConnectionLine({super.key, required this.status, this.onRetry});
+  const ConnectionLine({
+    super.key,
+    required this.status,
+    this.onRetry,
+    this.text,
+  });
   final ConnectionStatus status;
+
+  /// Replaces the status's own text (e.g. "Reconnecting… attempt 3 ·
+  /// retrying in 4 s").
+  final String? text;
 
   /// Shown as a Retry button when the connection is down.
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final (text, color) = connectionText(status);
+    final (statusText, color) = connectionText(status);
+    final text = this.text ?? statusText;
     final down =
         status != ConnectionStatus.online &&
         status != ConnectionStatus.connecting &&

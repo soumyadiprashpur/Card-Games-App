@@ -39,7 +39,8 @@ OnlineMatch _matchOf(MatchState s, int seat) => OnlineMatch(
 );
 
 /// The room right after the match: lobby status, with every human
-/// [ready] (an older server leaves them all ready) or not (newer).
+/// [ready] (their rematch votes are in) or not (the server resets them at
+/// match end).
 RoomSnapshot _afterMatch({required bool ready, int you = 0}) => roomWith(
   you: you,
   seats: [
@@ -90,29 +91,69 @@ void main() {
       return h;
     }
 
-    for (final ready in [true, false]) {
-      testWidgets('shows until Rematch (seats ready: $ready)', (tester) async {
-        final h = await openResult(tester, ready: ready);
-        expect(locationOf(tester), '/room/482913/table');
-        expect(find.byType(MatchResultPanel), findsOneWidget);
-        expect(find.text('Rematch'), findsOneWidget);
-        // Still there a while later (a room update, a pong).
-        h.fake.emit(h.fake.current.copyWith(rtt: Duration.zero));
-        await tester.pumpAndSettle();
-        expect(find.byType(MatchResultPanel), findsOneWidget);
+    testWidgets('my rematch vote already in: straight to the lobby', (
+      tester,
+    ) async {
+      await openResult(tester, ready: true);
+      expect(locationOf(tester), '/room/482913');
+      expect(find.byType(LobbyScreen), findsOneWidget);
+    });
 
-        await tester.tap(find.text('Rematch'));
-        await tester.pumpAndSettle();
-        expect(h.fake.calls, contains('rematch'));
-        expect(locationOf(tester), '/room/482913');
-        expect(find.byType(LobbyScreen), findsOneWidget);
-      });
-    }
+    testWidgets('shows until Rematch (no votes yet)', (tester) async {
+      final h = await openResult(tester, ready: false);
+      expect(locationOf(tester), '/room/482913/table');
+      expect(find.byType(MatchResultPanel), findsOneWidget);
+      expect(find.text('Rematch'), findsOneWidget);
+      // Still there a while later (a room update, a pong).
+      h.fake.emit(h.fake.current.copyWith(rtt: Duration.zero));
+      await tester.pumpAndSettle();
+      expect(find.byType(MatchResultPanel), findsOneWidget);
+
+      await tester.tap(find.text('Rematch'));
+      await tester.pumpAndSettle();
+      expect(h.fake.calls, contains('rematch'));
+      expect(locationOf(tester), '/room/482913');
+      expect(find.byType(LobbyScreen), findsOneWidget);
+    });
+
+    testWidgets("a partner's vote shows Rematch 1/2", (tester) async {
+      final h = await openResult(tester, ready: false);
+      h.fake.emit(
+        inRoom(
+          roomWith(
+            seats: [
+              human(0, 'Rahul'),
+              human(1, 'Priya', ready: true),
+              botSeat(2),
+              botSeat(3),
+            ],
+            matchNo: 1,
+          ),
+        ).copyWith(match: () => _matchOf(finished, 0)),
+      );
+      await tester.pumpAndSettle();
+      expect(locationOf(tester), '/room/482913/table');
+      expect(find.text('Rematch 1/2'), findsOneWidget);
+      expect(isEnabled(tester, buttonWith('Rematch 1/2')), isTrue);
+    });
+
+    testWidgets('my vote seen by the server moves to the lobby', (
+      tester,
+    ) async {
+      final h = await openResult(tester, ready: false);
+      // No local done flag: only the room update (my seat ready).
+      h.fake.emit(
+        inRoom(_afterMatch(ready: true))
+            .copyWith(match: () => _matchOf(finished, 0)),
+      );
+      await tester.pumpAndSettle();
+      expect(locationOf(tester), '/room/482913');
+    });
 
     testWidgets('the host can go back to the lobby without voting', (
       tester,
     ) async {
-      final h = await openResult(tester, ready: true);
+      final h = await openResult(tester, ready: false);
       expect(find.text('Back to lobby'), findsOneWidget);
       await tester.tap(find.text('Back to lobby'));
       await tester.pumpAndSettle();
@@ -128,7 +169,7 @@ void main() {
     });
 
     testWidgets('the rematch starting opens the table again', (tester) async {
-      final h = await openResult(tester, ready: true);
+      final h = await openResult(tester, ready: false);
       await tester.tap(find.text('Rematch'));
       await tester.pumpAndSettle();
       expect(locationOf(tester), '/room/482913');

@@ -71,6 +71,36 @@ class OnlineSeat {
   final bool botControlled;
 }
 
+/// A vote or acknowledgement count: "Ready 2/4", "Skip 1/2", "Rematch 2/3".
+class VoteCount {
+  const VoteCount({required this.done, required this.total, this.mine = false});
+
+  /// How many have voted / acknowledged.
+  final int done;
+
+  /// How many are needed (connected humans).
+  final int total;
+
+  /// I have voted / acknowledged.
+  final bool mine;
+
+  /// Everyone needed has voted.
+  bool get complete => total > 0 && done >= total;
+
+  /// "2/4".
+  String get fraction => '$done/$total';
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoteCount &&
+      other.done == done &&
+      other.total == total &&
+      other.mine == mine;
+
+  @override
+  int get hashCode => Object.hash(done, total, mine);
+}
+
 /// Online-only extras. `null` offline, and every widget that draws them
 /// draws nothing then, so offline play looks exactly as before.
 class OnlineExtras {
@@ -79,6 +109,12 @@ class OnlineExtras {
     this.seats = const [],
     this.turnDeadline,
     this.turnLimit,
+    this.handReady,
+    this.skip,
+    this.rematch,
+    this.reconnectAttempt = 0,
+    this.nextRetryAt,
+    this.serverUnreachable = false,
   });
 
   /// My own connection, shown by the header dot.
@@ -93,6 +129,28 @@ class OnlineExtras {
 
   /// The full turn time, so the ring can show the fraction left.
   final Duration? turnLimit;
+
+  /// During the hand-end pause: who pressed Continue ("Ready 2/4"); [mine]
+  /// once I did (the panel then reads "Waiting for others (2/4)…"). `null`
+  /// otherwise or from an older server.
+  final VoteCount? handReady;
+
+  /// Skip votes while Skip is offered ("Skip 1/2"); [VoteCount.mine] once I
+  /// accepted, [VoteCount.complete] while the server plays the hand out.
+  final VoteCount? skip;
+
+  /// Rematch votes on the match result ("Rematch 2/3"), or `null`.
+  final VoteCount? rematch;
+
+  /// While reconnecting: the attempt number (0 = unknown) and when the next
+  /// try starts (local clock), for "Reconnecting… attempt 3 · retrying in
+  /// 4 s".
+  final int reconnectAttempt;
+  final DateTime? nextRetryAt;
+
+  /// The last attempt could not reach the server at all: "Can't reach the
+  /// server" (with Retry) instead of "Reconnecting…".
+  final bool serverUnreachable;
 
   OnlineSeat seat(int seat) =>
       seat < seats.length ? seats[seat] : const OnlineSeat();

@@ -231,18 +231,24 @@ void main() {
           inRoom(r).copyWith(match: () => m);
       final key = matchKey(over);
       expect(key, 'r_test:1');
-      // Ready or not (a server may leave every seat ready after the match),
-      // the result stays until this player is done with it.
+      // The server resets every `ready` at match end: not ready means my
+      // rematch vote is still to come (awaitingRematchVote), so the result
+      // stays. My vote (ready) or the local done flag moves to the lobby.
+      expect(roomRouteFor(with_(lobbyNotReady, over), onTable: true), isNull);
+      expect(
+        roomRouteFor(
+          with_(lobbyNotReady, over),
+          onTable: true,
+          resultDone: 'r_test:0',
+        ),
+        isNull,
+      );
+      expect(with_(lobbyReady, over).awaitingRematchVote, isFalse);
+      expect(
+        roomRouteFor(with_(lobbyReady, over), onTable: true),
+        '/room/482913',
+      );
       for (final room in [lobbyNotReady, lobbyReady]) {
-        expect(roomRouteFor(with_(room, over), onTable: true), isNull);
-        expect(
-          roomRouteFor(
-            with_(room, over),
-            onTable: true,
-            resultDone: 'r_test:0',
-          ),
-          isNull,
-        );
         expect(
           roomRouteFor(with_(room, over), onTable: true, resultDone: key),
           '/room/482913',

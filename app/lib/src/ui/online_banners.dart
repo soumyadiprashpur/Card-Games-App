@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
 import '../table/table_source.dart';
+import 'countdown.dart';
 import 'table_ctx.dart';
 import 'theme.dart';
 
@@ -76,6 +77,9 @@ class _OnlineBannerSlotState extends State<OnlineBannerSlot> {
         offline: false,
         timerRunning:
             myTurn && deadline != null && deadline.isAfter(DateTime.now()),
+        attempt: online.reconnectAttempt,
+        nextRetryAt: online.nextRetryAt,
+        unreachable: online.serverUnreachable,
       );
     }
     if (m.error != null) return widget.errorBanner(m.error!);
@@ -173,13 +177,18 @@ ButtonStyle get _darkButton => FilledButton.styleFrom(
   padding: const EdgeInsets.symmetric(horizontal: 12),
 );
 
-/// "Reconnecting…" while the socket is down: input is frozen (the source
-/// sends no legal moves), with Retry (reconnect now) and Leave.
+/// "Reconnecting… attempt 3 · retrying in 4 s" while the socket is down
+/// (the countdown ticks), or "Can't reach the server" with Retry when the
+/// last attempt could not reach the server at all. Input is frozen (the
+/// source sends no legal moves). Leave is always offered.
 class ReconnectBanner extends ConsumerWidget {
   const ReconnectBanner({
     super.key,
     required this.offline,
     this.timerRunning = false,
+    this.attempt = 0,
+    this.nextRetryAt,
+    this.unreachable = false,
   });
 
   /// Not trying any more (stopped / no internet) rather than reconnecting.
@@ -189,29 +198,50 @@ class ReconnectBanner extends ConsumerWidget {
   /// on the server (we can't tell whether the server is up).
   final bool timerRunning;
 
+  /// The reconnect attempt (0: unknown) and when the next one starts.
+  final int attempt;
+  final DateTime? nextRetryAt;
+
+  /// The server could not be reached at all (vs. a dropped socket).
+  final bool unreachable;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final commands = ref.read(matchCommandsProvider);
-    return _CreamBanner(
-      key: const ValueKey('reconnect-banner'),
-      icon: offline ? Icons.cloud_off : Icons.sync,
-      text: offline ? 'Not connected' : ConnectionStatus.reconnecting.label,
-      detail: timerRunning
-          ? 'Your turn timer may still be running'
-          : "You can play again once you're back.",
-      actions: [
-        if (offline)
-          FilledButton(
-            style: _darkButton,
-            onPressed: commands.retry,
-            child: const Text('Retry'),
+    const timerNote = 'Your turn timer may still be running';
+    return Countdown(
+      until: offline ? null : nextRetryAt,
+      builder: (context, left) => _CreamBanner(
+        key: const ValueKey('reconnect-banner'),
+        icon: offline || unreachable ? Icons.cloud_off : Icons.sync,
+        text: offline
+            ? 'Not connected'
+            : unreachable
+            ? cantReachServer
+            : reconnectingText(attempt, left),
+        detail: unreachable && !offline
+            ? [
+                unreachableDetail(attempt, left),
+                if (timerRunning) timerNote,
+              ].join('. ')
+            : timerRunning
+            ? timerNote
+            : "You can play again once you're back.",
+        actions: [
+          if (offline || unreachable)
+            FilledButton(
+              key: const ValueKey('reconnect-retry'),
+              style: _darkButton,
+              onPressed: commands.retry,
+              child: const Text('Retry'),
+            ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Royal.velvetDark),
+            onPressed: () => commands.leave(context),
+            child: const Text('Leave'),
           ),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: Royal.velvetDark),
-          onPressed: () => commands.leave(context),
-          child: const Text('Leave'),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

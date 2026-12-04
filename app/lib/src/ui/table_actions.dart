@@ -396,12 +396,30 @@ Widget _skipButton(
   double height = 48,
 }) {
   final can = ctx.model.canSkip;
-  final skip = can && !ctx.busy
+  // Online, every connected human must agree: "Skip 1/2", disabled after my
+  // vote, "Skipping…" while the server plays the hand out.
+  final votes = ctx.online?.skip;
+  final running = votes?.complete ?? false;
+  final voted = votes?.mine ?? false;
+  final skip = can && !ctx.busy && !voted && !running
       ? () => ref.read(matchCommandsProvider).skip()
       : null;
-  const label = Text('Skip', maxLines: 1, softWrap: false);
+  final text = running
+      ? 'Skipping…'
+      : votes != null && votes.total > 1 && votes.done > 0
+      ? 'Skip ${votes.fraction}'
+      : 'Skip';
+  final message = running
+      ? 'Playing the hand out…'
+      : voted
+      ? 'You voted to skip. Waiting for the others (${votes!.fraction}).'
+      : votes != null && votes.total > 1
+      ? '${skipReason(ctx, can)} Everyone must agree to skip.'
+      : skipReason(ctx, can);
+  final label = Text(text, maxLines: 1, softWrap: false);
   return Tooltip(
-    message: skipReason(ctx, can),
+    key: const ValueKey('skip-button'),
+    message: message,
     child: compact
         ? FilledButton(
             style: FilledButton.styleFrom(
@@ -412,15 +430,31 @@ Widget _skipButton(
               padding: const EdgeInsets.symmetric(horizontal: 4),
             ),
             onPressed: skip,
-            child: label,
+            child: votes == null
+                ? label
+                : FittedBox(fit: BoxFit.scaleDown, child: label),
           )
-        : FilledButton.icon(
+        : votes == null
+        ? FilledButton.icon(
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12),
             ),
             icon: const Icon(Icons.skip_next, size: 18),
             label: label,
             onPressed: skip,
+          )
+        // Online labels are longer ("Skipping…"): capped, and scaled down
+        // rather than pushing Last trick off a narrow row.
+        : ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              icon: Icon(voted ? Icons.check : Icons.skip_next, size: 18),
+              label: FittedBox(fit: BoxFit.scaleDown, child: label),
+              onPressed: skip,
+            ),
           ),
   );
 }
