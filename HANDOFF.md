@@ -3,7 +3,22 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶ NEWEST (2026-12-04 ~10:00 IST)
+## ▶▶▶▶▶ NEWEST (2026-12-04 ~11:30 IST)
+- **Pushed:**
+  - `a0c42e0`: UI refix. App 161/161 twice; privacy chip fix; 360×640 and 740×336 layouts.
+  - `eaff98e`: **server S1 foundation.** Server 86/86, engine 89/89. Privacy scan: 0 leaks in 17,826 messages.
+- **Running in parallel** (file ownership per `server/README.md`):
+  - **S2:** WebSocket transport, `bin/server.dart`, `lib/src/net/**` incl. `server_app.dart` `buildServer(...)`, a 4-client harness and a Dockerfile.
+  - **S3:** `room/timer_policy.dart` and `room/sweeper.dart`: turn timers, takeover, reclaim, host migration, Skip votes.
+  - **S4:** `store/sqlite_store.dart` (`openSqliteStore(path)`), restart-resume, `tool/backup.sh`.
+  - **Device check** of the UI refix with the repo kit `tool/deviceqa/`. It may fix the kit itself; `device-helpers.ps1` is modified by it.
+- **After S2–S4, the orchestrator:**
+  1. wire `SqliteRoomStore` and `TimerPolicy` into `buildServer` (when STORE=sqlite);
+  2. run the full server suite;
+  3. push;
+  4. then start the app side A1 (TableModel abstraction; all app tests must still pass) and A2–A4 per `docs/friends/app.md` §9.
+
+## ▶▶▶▶ (older) 2026-12-04 ~10:00 IST
 - **The user approved building the friends server now** ("I will set up the server later; keeping it in mind, start building").
   - Hosting: Oracle Always Free VM, set up later by the user (see `docs/PLAN-friends.md` §0).
   - The server must stay host-agnostic: `STORE=memory|sqlite`, dev auth for local work.
