@@ -3,7 +3,23 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶ NEWEST (2026-12-04, after the v3b fixes)
+## ▶▶▶▶ NEWEST (2026-12-04 ~10:00 IST)
+- **The user approved building the friends server now** ("I will set up the server later; keeping it in mind, start building").
+  - Hosting: Oracle Always Free VM, set up later by the user (see `docs/PLAN-friends.md` §0).
+  - The server must stay host-agnostic: `STORE=memory|sqlite`, dev auth for local work.
+- **Running:**
+  - **Server S1 foundation:** a new `server/` package with protocol v1, RoomActor, RoomStore interface plus in-memory store, dev auth, bots, clock, and a privacy scan. It may add `SeatView.fromJson` etc. to the engine, with tests.
+  - **UI refix:** app UI only. Privacy chip flash for non-bidders, 360×640 overlaps, 740×336 squeezes.
+  - **QA kit keeper:** moves the emulator scripts to `tool/deviceqa/`.
+- **After S1, in parallel:**
+  - S2: WebSocket transport plus a 4-client harness;
+  - S3: timers, takeover, reclaim, host migration;
+  - S4: SqliteRoomStore plus a restart test.
+  - Each follows the extension contracts in `server/README.md`.
+- **App-side friends screens (A1–A4)** start after the UI refix is verified and pushed.
+- **Not yet decided by the user:** the final app ID (needed only for Firebase/real sign-in).
+
+## ▶▶▶ (older) 2026-12-04, after the v3b fixes
 - **Verified and pushed:** `ad1c145`. Engine 87/87; app **146/146 twice**; analysis clean.
   - Includes all gap-review items (docs/audit/gap-review.md) and device findings 1-22 (docs/audit/device-verify.md).
   - Device timing (F4) is closed: Hard bot about 0.8-0.9 s per move including the 800 ms delay; decisions ≤140 ms.
