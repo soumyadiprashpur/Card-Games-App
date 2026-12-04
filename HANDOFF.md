@@ -3,7 +3,23 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶ NEWEST (2026-12-04 afternoon)
+## ▶▶▶▶▶▶▶ NEWEST (2026-12-04 evening)
+- **Pushed (all verified):**
+  - `90ca8ee` A1: TableModel/MatchCommands. App 200, engine 92.
+  - `61b8062` server wiring (SQLite + TimerPolicy + Sweeper), Skip/reclaim controls, Oracle deploy kit, `docs/friends/oracle-setup.md`.
+  - `71ba5eb` flaky server tests fixed. **192/192**, 21 straight passes, 16 under CPU load.
+  - `6e61cb2` online client core (`app/lib/src/online/`). App **308/308** twice.
+  - Note: `app/pubspec.yaml` needs the `hooks: user_defines: sqlite3: source: system` block while `cardgame_server` is a dev_dependency.
+- **Running (separate files):**
+  - **A4 online table:** `app/lib/src/table/online_table_source.dart` (exports `onlineTableModelProvider`, `onlineMatchCommandsProvider`, `OnlineTableScope`), animated deadline ring, reconnecting banner, "I'm back" reclaim, real names everywhere (B7). Owns the rest of `app/lib/src/ui/**`.
+  - **A2+A3 screens:** `app/lib/src/ui/friends/**` (name prompt, hub, join code, lobby, share), Home button, routes in `app.dart`, `main.dart` overrides.
+- **Next:**
+  1. Run the full suite twice and push.
+  2. **Emulator test against the local server:** `cd server; STORE=sqlite SQLITE_PATH=./data/rooms.db AUTH_MODE=dev PORT=8080 dart run bin/server.dart`; the app's default URL is `ws://10.0.2.2:8080/ws`. Create a room on the emulator and join with a second client (e.g. the test harness), then play a full match.
+  3. Then the Oracle deploy, when the user is ready (`docs/friends/oracle-setup.md`).
+  4. Real sign-in (Firebase) is still dev-only: AUTH_MODE=dev. Firebase needs the final app ID.
+
+## ▶▶▶▶▶▶ (older) 2026-12-04 afternoon
 - **Pushed:**
   - `cc50cf7` UI: app **172/172**; device check 9/9 on the previous build.
   - `2f59b08` **server S1–S4 complete: 183/183**. S2: WebSocket transport and `buildServer()`. S3: TimerPolicy and Sweeper. S4: SqliteRoomStore and backup.sh.
