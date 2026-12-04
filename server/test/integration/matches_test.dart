@@ -165,7 +165,12 @@ void main() {
           resend: 0.05,
           uri: (i) => proxies[i].wsUri,
           drop: (p) {
-            if (dropRng.nextDouble() < 0.08) {
+            // Every 6th action of each player is followed by a drop, plus
+            // random ones. The chaos timer and the shared RNG make the
+            // random count depend on timing; the fixed share alone gives a
+            // short match (~20 actions a player) about a dozen drops.
+            if (p.sentActionIds.length % 6 == 0 ||
+                dropRng.nextDouble() < 0.08) {
               proxies[int.parse(p.uid.split('-u').last)].severAll();
             }
           });

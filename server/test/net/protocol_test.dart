@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cardgame_server/cardgame_server.dart';
 import 'package:cardgame_server/src/net/rate_limit.dart';
+import 'package:cardgame_server/testing.dart';
 import 'package:engine_29/engine_29.dart';
 import 'package:test/test.dart';
 
@@ -99,10 +100,12 @@ void main() {
       ts = await TestServer.start(
           config:
               const ServerConfig(helloDeadline: Duration(milliseconds: 200)));
-      final c = await WsClient.connect(ts.wsUri);
+      // Started before connecting: the server arms its deadline on accept,
+      // which a loaded machine may report to the client much later.
       final sw = Stopwatch()..start();
+      final c = await WsClient.connect(ts.wsUri);
       expect(await c.closed(), CloseCodes.helloRequired);
-      expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(150));
+      expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(190));
       expect(c.last<ErrorMsg>()!.code, ErrorCode.unauthenticated);
     });
 
@@ -249,15 +252,23 @@ void main() {
     });
 
     test('pings keep the socket alive', () async {
+      // Fake time, so a busy machine cannot stretch the gaps between pings
+      // past the timeout. Each ping is answered (so the server has re-armed
+      // its timer) before time moves on.
+      final clock = FakeClock();
       ts = await TestServer.start(
+          clock: clock,
           config: const ServerConfig(pingTimeout: Duration(milliseconds: 300)));
       final c = await authed('hank');
       for (var i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        clock.advance(const Duration(milliseconds: 250));
         c.send(Ping(ts: i));
+        expect((await c.next<Pong>()).ts, i);
       }
       expect(c.isDone, isFalse);
-      await c.close();
+      // Silence for the timeout closes it.
+      clock.advance(const Duration(milliseconds: 300));
+      expect(await c.closed(), CloseCodes.idle);
     });
 
     test(
@@ -284,24 +295,34 @@ void main() {
 
   group('rate limits', () {
     test('message flood: rate_limited, then 4008 after 3 breaches', () async {
-      ts = await TestServer.start();
+      // Fake time: the bucket never refills, so the counts are exact.
+      ts = await TestServer.start(clock: FakeClock());
       final c = await authed('kim');
-      for (var i = 0; i < 40; i++) {
+      // The burst (30) minus the hello: 29 messages are accepted. Wait for
+      // every reply before flooding, so the count does not race the 4008
+      // close (which drops replies still queued) on a slow machine.
+      for (var i = 0; i < 29; i++) {
+        c.send(Ping(rid: 'p$i', ts: i));
+      }
+      for (var i = 0; i < 29; i++) {
+        expect((await c.next<Pong>()).ts, i);
+      }
+      expect(c.messages.whereType<ErrorMsg>(), isEmpty);
+      // Then flood: three rejections, then 4008; later frames are ignored.
+      for (var i = 29; i < 29 + 10; i++) {
         c.send(Ping(rid: 'p$i', ts: i));
       }
       expect(await c.closed(), CloseCodes.policy);
       final errs = c.messages.whereType<ErrorMsg>().toList();
       expect(errs, hasLength(3));
       expect(errs.every((e) => e.code == ErrorCode.rateLimited), isTrue);
-      expect(errs.first.retryAfterMs, greaterThan(0));
-      expect(errs.first.re, isNotNull);
-      // Most of the burst (29 after hello) was answered; replies still
-      // queued when the socket closes are dropped.
-      expect(c.messages.whereType<Pong>().length, inInclusiveRange(20, 33));
+      expect([for (final e in errs) e.re], ['p29', 'p30', 'p31']);
+      expect(errs.first.retryAfterMs, 100); // 1 token at 10/s
     });
 
     test('actions: 4/s burst 8 per connection', () async {
       ts = await TestServer.start(
+          clock: FakeClock(), // no refill between the four actions
           limits: const NetLimits(
               metricsInterval: Duration.zero,
               actionBurst: 2,
@@ -344,7 +365,9 @@ void main() {
     });
 
     test('failed joins lock out (per uid and per IP), doubling', () async {
+      final clock = FakeClock();
       ts = await TestServer.start(
+          clock: clock,
           limits: const NetLimits(
               metricsInterval: Duration.zero,
               failedJoinsBeforeLockout: 2,
@@ -357,13 +380,13 @@ void main() {
       c.send(const JoinRoom(rid: 'j2', code: '000002'));
       final e = await c.next<ErrorMsg>();
       expect(e.code, ErrorCode.rateLimited);
-      expect(e.retryAfterMs, inInclusiveRange(1, 400));
+      expect(e.retryAfterMs, 400);
       // Same IP, another uid: locked too.
       final d = await authed('olga');
       d.send(const JoinRoom(rid: 'x', code: '123456'));
       expect((await d.next<ErrorMsg>()).code, ErrorCode.rateLimited);
       // After the lockout: allowed again; two more failures → 800 ms.
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+      clock.advance(const Duration(milliseconds: 400));
       for (var i = 0; i < 2; i++) {
         c.send(JoinRoom(code: '10000$i'));
         expect((await c.next<ErrorMsg>()).code, ErrorCode.roomNotFound);
@@ -371,7 +394,7 @@ void main() {
       c.send(const JoinRoom(code: '100009'));
       final e2 = await c.next<ErrorMsg>();
       expect(e2.code, ErrorCode.rateLimited);
-      expect(e2.retryAfterMs, greaterThan(400));
+      expect(e2.retryAfterMs, 800);
       await c.close();
       await d.close();
     });

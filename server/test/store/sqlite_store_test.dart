@@ -354,7 +354,10 @@ void main() {
         final results = await Future.wait([
           for (var i = 0; i < 8; i++)
             Isolate.run(() async {
-              final st = SqliteRoomStore.open(path);
+              // A generous busy_timeout: on a loaded machine eight serial
+              // fsyncs can take seconds; lock waits must still not surface.
+              final st = SqliteRoomStore.open(path,
+                  busyTimeout: const Duration(seconds: 60));
               try {
                 await st.commit(RoomCommit(
                     room: _row('r1', '111111',
