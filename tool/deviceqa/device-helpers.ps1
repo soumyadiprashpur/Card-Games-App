@@ -131,14 +131,17 @@ function Restore-AppFile($backup) {
 # --- UI tree helpers ------------------------------------------------------
 
 function Read-UI([string]$tag) {
-  for ($i = 0; $i -lt 3; $i++) {
-    $status = A shell uiautomator dump $remoteXml
+  # uiautomator returns "null root node" while a window resizes or rotates
+  # (wm size / user-rotation); keep retrying for about 6 s before giving up.
+  for ($i = 0; $i -lt 12; $i++) {
+    $status = ''
+    try { $status = A shell uiautomator dump $remoteXml } catch { $status = '' }
     if ($status -match 'dumped') {
       $raw = (A shell cat $remoteXml) -join "`n"
       if ($tag) { [IO.File]::WriteAllText((Out-Path "$tag.xml"), $raw) }
       return [xml]$raw
     }
-    Start-Sleep -Milliseconds 350
+    Start-Sleep -Milliseconds 500
   }
   throw 'Could not capture the emulator UI tree'
 }
@@ -169,6 +172,22 @@ function Require-Labels([xml]$ui, [string[]]$labels) {
 function Orientation([int]$angle) {
   A shell wm user-rotation lock $angle
   Start-Sleep -Milliseconds 1000
+  # A slow emulator can take several seconds to relayout after a rotation;
+  # wait (up to ~12 s) until the UI tree's root is laid out the new way, so a
+  # following screenshot does not catch the old orientation.
+  $wantWide = ($angle % 2) -eq 1
+  for ($i = 0; $i -lt 12; $i++) {
+    try {
+      $root = (Read-UI '').SelectSingleNode('/hierarchy/node')
+      $xy = @([regex]::Matches([string]$root.bounds, '\d+') | ForEach-Object { [int]$_.Value })
+      if ($xy.Count -eq 4 -and (($xy[2] - $xy[0]) -gt ($xy[3] - $xy[1])) -eq $wantWide) {
+        Start-Sleep -Milliseconds 500
+        return
+      }
+    } catch {}
+    Start-Sleep -Milliseconds 500
+  }
+  Write-Host "Orientation: UI did not report rotation $angle in time"
 }
 
 function Report-UI([xml]$ui) {
