@@ -10,6 +10,7 @@ import 'bid_controls.dart';
 import 'felt_layout.dart';
 import 'hand_view.dart';
 import 'last_trick.dart';
+import 'online_banners.dart';
 import 'result_panels.dart';
 import 'seat_plate.dart';
 import 'table_actions.dart';
@@ -117,6 +118,7 @@ class _TableScreenState extends ConsumerState<TableScreen> {
               RevealBanner(
                 view: view,
                 human: ctx.human,
+                labels: ctx.labels,
                 // Over the score bar, so it never hides trick cards or
                 // seats (the trump chip there says the same thing).
                 alignment: Alignment.topCenter,
@@ -132,7 +134,12 @@ class _TableScreenState extends ConsumerState<TableScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            ErrorBanner(error: model.error),
+            // Offline: just the error banner. Online: one banner by
+            // priority (reconnecting, error, "I'm back", ...).
+            OnlineBannerSlot(
+              model: model,
+              errorBanner: (e) => ErrorBanner(error: e),
+            ),
             Expanded(child: body),
           ],
         ),
@@ -421,7 +428,7 @@ class _PickerPane extends ConsumerWidget {
 /// the won-trick piles (left) and the TRUMP slot (right) beneath them, and
 /// the trick (or the auction box) in the middle. [FeltLayout] places them
 /// from their measured sizes so nothing overlaps.
-class _Felt extends StatelessWidget {
+class _Felt extends ConsumerWidget {
   const _Felt({
     required this.ctx,
     required this.landscape,
@@ -434,10 +441,11 @@ class _Felt extends StatelessWidget {
   final bool landscape;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final h = ctx.human;
     final v = ctx.view;
     final play = v.phase == Phase.play;
+    final onCollected = ref.watch(trickCollectedProvider);
     final hasSlot = v.bidder != null && v.phase != Phase.auction;
 
     return DecoratedBox(
@@ -477,7 +485,9 @@ class _Felt extends StatelessWidget {
                     exitOf: (seat) => seatExit(seat, h),
                     cardWidth: b.maxWidth / trickSpan,
                     trumpSuit: v.trumpSuit,
-                    wonText: (t) => trickWonText(t.winner, t.points, h),
+                    wonText: (t) =>
+                        trickWonText(t.winner, t.points, h, labels: ctx.labels),
+                    onCollected: onCollected,
                   ),
                 );
               case Phase.doubleOpp:

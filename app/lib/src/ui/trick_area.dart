@@ -18,7 +18,12 @@ class TrickArea extends StatefulWidget {
     required this.cardWidth,
     this.trumpSuit,
     this.wonText,
+    this.onCollected,
   });
+
+  /// Called once a collection's hold and slide have finished (the online
+  /// table then releases its collection hold).
+  final VoidCallback? onCollected;
 
   final List<PlayedCard> currentTrick;
   final CompletedTrick? collectingTrick;
@@ -50,6 +55,7 @@ class _TrickAreaState extends State<TrickArea>
       )..addStatusListener((s) {
         if (s == AnimationStatus.completed && mounted) {
           setState(() => _collecting = null);
+          widget.onCollected?.call();
         }
       });
   CompletedTrick? _collecting;

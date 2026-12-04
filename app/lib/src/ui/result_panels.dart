@@ -104,6 +104,7 @@ class HandResultPanel extends ConsumerWidget {
     final view = model.view!;
     final r = view.lastHandResult!;
     final h = view.seat;
+    final labels = model.labels;
     final my = Seats.team(h);
     final lines = <String>[];
     String title;
@@ -117,7 +118,7 @@ class HandResultPanel extends ConsumerWidget {
           ? 'Your team wins the hand'
           : 'Opponents win the hand';
       lines.add(
-        '${seatName(r.bidder!, h)} bid ${r.bid}'
+        '${labels.name(r.bidder!)} bid ${r.bid}'
         '${r.multiplier! > 1 ? ' ×${r.multiplier}' : ''}',
       );
       lines.add(
@@ -126,7 +127,8 @@ class HandResultPanel extends ConsumerWidget {
       );
       if (r.pairClaimedBy != null) {
         lines.add(
-          'Pair shown by ${seatRef(r.pairClaimedBy!, h)} → target ${r.target}',
+          'Pair shown by ${seatRef(r.pairClaimedBy!, h, labels: labels)} '
+          '→ target ${r.target}',
         );
       }
       lines.add(
@@ -157,7 +159,12 @@ class HandResultPanel extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: SuitText(
-                trumpResultText(r, h, revealForced: model.handResultRevealForced),
+                trumpResultText(
+                  r,
+                  h,
+                  revealForced: model.handResultRevealForced,
+                  labels: labels,
+                ),
                 style: const TextStyle(
                   color: Royal.gold,
                   fontWeight: FontWeight.w800,
@@ -193,7 +200,8 @@ class HandResultPanel extends ConsumerWidget {
   }
 }
 
-/// The final result of the match, with Play again and Home.
+/// The final result of the match, with Play again and Home (online, with
+/// real names: who won, then Rematch and Leave).
 class MatchResultPanel extends ConsumerWidget {
   const MatchResultPanel({super.key, required this.model});
   final TableModel model;
@@ -204,17 +212,25 @@ class MatchResultPanel extends ConsumerWidget {
     final view = model.view!;
     final my = Seats.team(view.seat);
     final won = view.winnerTeam == my;
+    final labels = model.labels;
+    final online = labels.hasNames;
+    final winners = view.winnerTeam == null
+        ? null
+        : [
+            for (var seat = 0; seat < 4; seat++)
+              if (Seats.team(seat) == view.winnerTeam) labels.name(seat),
+          ];
     return ResultOverlay(
       actions: [
         FilledButton(
           onPressed: busy
               ? null
               : () => ref.read(matchCommandsProvider).playAgain(),
-          child: const Text('Play again'),
+          child: Text(online ? 'Rematch' : 'Play again'),
         ),
         TextButton(
           onPressed: () => ref.read(matchCommandsProvider).leave(context),
-          child: const Text('Home'),
+          child: Text(online ? 'Leave' : 'Home'),
         ),
       ],
       body: Column(
@@ -231,6 +247,15 @@ class MatchResultPanel extends ConsumerWidget {
             textAlign: TextAlign.center,
             style: Royal.title(24),
           ),
+          if (online && winners != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${winners.join(' & ')} win the match',
+                key: const ValueKey('match-winners'),
+                textAlign: TextAlign.center,
+              ),
+            ),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

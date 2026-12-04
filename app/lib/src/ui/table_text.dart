@@ -1,5 +1,7 @@
 import 'package:engine_29/engine_29.dart';
 
+import '../table/table_model.dart' show SeatLabels;
+
 /// Names from the human's point of view (the human always sits South).
 String seatName(int seat, int humanSeat) {
   if (seat == humanSeat) return 'You';
@@ -12,9 +14,14 @@ String seatName(int seat, int humanSeat) {
   };
 }
 
+/// [seat]'s name in text: from [labels] when given (online: real names),
+/// else the offline name ([seatName]). Offline both give the same text.
+String _who(int seat, int humanSeat, SeatLabels? labels) =>
+    labels?.name(seat) ?? seatName(seat, humanSeat);
+
 /// A seat named mid-sentence: "you" for the human ("Won by you").
-String seatRef(int seat, int humanSeat) =>
-    seat == humanSeat ? 'you' : seatName(seat, humanSeat);
+String seatRef(int seat, int humanSeat, {SeatLabels? labels}) =>
+    seat == humanSeat ? 'you' : _who(seat, humanSeat, labels);
 
 String teamName(int team, int humanSeat) =>
     team == Seats.team(humanSeat) ? 'Your team' : 'Opponents';
@@ -48,8 +55,8 @@ String cardSpoken(Card c) => '${rankName(c.rank)} of ${suitName(c.suit)}';
 
 /// "East won · 3 pts" / "You won · 1 pt": one wording for a won trick, on
 /// the felt and in the Last trick dialog.
-String trickWonText(int winner, int points, int human) =>
-    '${seatName(winner, human)} won · $points ${points == 1 ? 'pt' : 'pts'}';
+String trickWonText(int winner, int points, int human, {SeatLabels? labels}) =>
+    '${_who(winner, human, labels)} won · $points ${points == 1 ? 'pt' : 'pts'}';
 
 /// "1 card" / "3 cards".
 String cardsText(int n) => n == 1 ? '1 card' : '$n cards';
@@ -73,11 +80,11 @@ String? knownTrumpText(SeatView v) {
   return s == null ? '7th card' : suitLabel(s);
 }
 
-String contractText(SeatView v, int human) {
+String contractText(SeatView v, int human, {SeatLabels? labels}) {
   if (v.bidder == null) {
     return v.highBid == null
         ? 'Bidding'
-        : 'High bid ${v.highBid} · ${seatName(v.highBidder!, human)}';
+        : 'High bid ${v.highBid} · ${_who(v.highBidder!, human, labels)}';
   }
   final target = targetFor(
     bid: v.bid!,
@@ -86,7 +93,7 @@ String contractText(SeatView v, int human) {
   );
   final who = v.bidder == human
       ? 'You bid'
-      : '${seatName(v.bidder!, human)} bid';
+      : '${_who(v.bidder!, human, labels)} bid';
   return '$who ${v.bid}'
       '${v.multiplier > 1 ? ' ×${v.multiplier}' : ''}'
       '${target != v.bid ? ' → $target' : ''}';
@@ -94,8 +101,13 @@ String contractText(SeatView v, int human) {
 
 /// The centred banner shown when trump is revealed.
 /// [short]: a one-line version for short screens.
-String revealBannerText(SeatView v, int human, {bool short = false}) {
-  final who = seatName(v.revealedBy ?? v.bidder!, human);
+String revealBannerText(
+  SeatView v,
+  int human, {
+  bool short = false,
+  SeatLabels? labels,
+}) {
+  final who = _who(v.revealedBy ?? v.bidder!, human, labels);
   if (v.trumpChoice == TrumpChoice.joker) {
     return short
         ? '$who revealed: no trump'
@@ -114,9 +126,9 @@ String revealBannerText(SeatView v, int human, {bool short = false}) {
 }
 
 /// "by West · trick 3" (or the forced 7th-card variant).
-String revealedByText(SeatView v, int human) {
+String revealedByText(SeatView v, int human, {SeatLabels? labels}) {
   if (v.revealedBy == null) return '';
-  final who = seatRef(v.revealedBy!, human);
+  final who = seatRef(v.revealedBy!, human, labels: labels);
   // No-break spaces keep "trick 3" together if the caption wraps.
   final trick = v.revealTrick == null
       ? ''
@@ -143,7 +155,12 @@ bool resultRevealForced(HandResult r, [List<GameAction> log = const []]) {
 /// The trump line of the hand result panel. [revealForced]: whether trump
 /// came from the bidder's forced 7th-card play (defaults to
 /// [resultRevealForced] without a move log).
-String trumpResultText(HandResult r, int human, {bool? revealForced}) {
+String trumpResultText(
+  HandResult r,
+  int human, {
+  bool? revealForced,
+  SeatLabels? labels,
+}) {
   final choice = r.trumpChoice;
   final String what;
   if (choice == TrumpChoice.joker) {
@@ -157,7 +174,7 @@ String trumpResultText(HandResult r, int human, {bool? revealForced}) {
   }
   if (!r.trumpRevealed) return '$what · never revealed';
   final by = r.revealedBy;
-  final who = by == null ? '' : ' by ${seatRef(by, human)}';
+  final who = by == null ? '' : ' by ${seatRef(by, human, labels: labels)}';
   final when = r.revealTrick == null ? '' : ' in trick ${r.revealTrick}';
   if (revealForced ?? resultRevealForced(r)) {
     return '$what · 7th card played$who$when';

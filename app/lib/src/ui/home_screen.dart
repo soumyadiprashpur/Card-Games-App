@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../game/game_controller.dart';
 import '../persistence/saved_match.dart';
+import 'friends/friends_providers.dart';
+import 'friends/name_sheet.dart';
 import 'theme.dart';
 
 /// What starting a new match throws away: a match in progress, or a
@@ -88,18 +90,29 @@ class HomeScreen extends ConsumerWidget {
     if (next.match != null) context.go('/table');
   }
 
+  Future<void> _playWithFriends(BuildContext context, WidgetRef ref) async {
+    // First time: ask for a display name before opening the hub.
+    if (!await ensureDisplayName(context, ref)) return;
+    if (context.mounted) context.go('/friends');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(gameProvider);
+    final rejoin = ref.watch(rejoinCodeProvider);
     final theme = Theme.of(context);
     // A short (landscape) screen puts the title beside the buttons, so
     // everything shows without scrolling.
-    final short = MediaQuery.sizeOf(context).height < 500;
+    final height = MediaQuery.sizeOf(context).height;
+    final short = height < 500;
+    // A small portrait phone: tighter title and gaps, so every button
+    // (offline and online) shows without scrolling.
+    final compact = !short && height < 700;
     final title = <Widget>[
       Text(
         '29',
         textAlign: TextAlign.center,
-        style: Royal.title(short ? 72 : 96),
+        style: Royal.title(short || compact ? 72 : 96),
       ),
       Text(
         'Card Game',
@@ -115,7 +128,7 @@ class HomeScreen extends ConsumerWidget {
       ),
       const SizedBox(height: 4),
       Text(
-        'Play offline against bots — no login needed.',
+        'Play offline against bots, or online with friends.',
         textAlign: TextAlign.center,
         style: theme.textTheme.bodyMedium?.copyWith(color: Royal.textSoft),
       ),
@@ -134,7 +147,29 @@ class HomeScreen extends ConsumerWidget {
         label: const Text('New match vs bots'),
         onPressed: session.busy ? null : () => _newMatch(context, ref),
       ),
-      SizedBox(height: short ? 8 : 24),
+      SizedBox(height: short ? 8 : 12),
+      FilledButton.tonalIcon(
+        key: const ValueKey('play-with-friends'),
+        style: FilledButton.styleFrom(
+          backgroundColor: Royal.velvetDark,
+          foregroundColor: Royal.gold,
+          side: const BorderSide(color: Royal.gold, width: 1.5),
+        ),
+        icon: const Icon(Icons.group),
+        label: const Text('Play with friends'),
+        onPressed: () => _playWithFriends(context, ref),
+      ),
+      if (rejoin != null) ...[
+        SizedBox(height: short ? 8 : 12),
+        OutlinedButton.icon(
+          key: const ValueKey('rejoin-room'),
+          icon: const Icon(Icons.replay),
+          label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
+          onPressed: () => context.go('/room/$rejoin'),
+        ),
+      ],
+    ];
+    final links = <Widget>[
       Wrap(
         alignment: WrapAlignment.center,
         spacing: 8,
@@ -170,7 +205,9 @@ class HomeScreen extends ConsumerWidget {
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
-                        children: title,
+                        // The links sit under the title, so the buttons
+                        // column still fits a short screen without scrolling.
+                        children: [...title, const SizedBox(height: 4), ...links],
                       ),
                     ),
                     const SizedBox(width: 24),
@@ -195,9 +232,18 @@ class HomeScreen extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: ListView(
-              padding: const EdgeInsets.all(24),
+              padding: EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: compact ? 12 : 24,
+              ),
               shrinkWrap: true,
-              children: [...title, const SizedBox(height: 32), ...actions],
+              children: [
+                ...title,
+                SizedBox(height: compact ? 16 : 32),
+                ...actions,
+                SizedBox(height: compact ? 8 : 24),
+                ...links,
+              ],
             ),
           ),
         ),

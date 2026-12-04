@@ -65,7 +65,7 @@ class _ContractText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-    contractText(ctx.view, ctx.human),
+    contractText(ctx.view, ctx.human, labels: ctx.labels),
     textAlign: TextAlign.center,
     maxLines: 2,
     style: const TextStyle(

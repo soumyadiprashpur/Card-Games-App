@@ -53,6 +53,24 @@ class TableCtx {
   String name(int seat) => labels.name(seat);
 }
 
+/// Called when the table's trick-collection animation has finished. `null`
+/// offline (the controller times the collection itself); the online table
+/// overrides it in its nested scope to release the room's collection hold
+/// (`OnlineRoomController.setCollecting(false)`).
+final trickCollectedProvider = Provider<VoidCallback?>(
+  (ref) => null,
+  dependencies: const [],
+);
+
+/// A match source whose seat a bot can take over (online): the table then
+/// shows "I'm back", which calls [reclaimSeat]. Implemented by the online
+/// [MatchCommands]; offline commands don't implement it.
+abstract interface class SeatReclaimer {
+  /// Asks for my seat back. Completes with `null` once the server agreed,
+  /// else the reason to show.
+  Future<String?> reclaimSeat();
+}
+
 /// Sends a human move; shows why if it was refused.
 Future<void> sendMove(BuildContext context, WidgetRef ref, Move move) async {
   final err = await ref.read(matchCommandsProvider).play(move);

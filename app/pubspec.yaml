@@ -42,6 +42,7 @@ dependencies:
     path: ../packages/engine_29
   web_socket_channel: ^3.0.3
   uuid: ^4.6.0
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:

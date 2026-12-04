@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'src/app.dart';
 import 'src/game/providers.dart';
+import 'src/online/online_providers.dart';
+import 'src/online/online_store.dart';
 import 'src/persistence/local_store.dart';
 
 /// Runs [load]; if it fails for any reason, logs it and returns [fallback]
@@ -23,13 +27,24 @@ Future<T> _orDefault<T>(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Everything is local: no login and no network needed.
-  final LocalStore store = await _orDefault<LocalStore>(
+  // Offline play is all local: no login and no network needed. The server
+  // address for online rooms comes from --dart-define=SERVER_URL.
+  final Directory? folder = await _orDefault<Directory?>(
     'the app folder',
-    () async => FileLocalStore(await getApplicationSupportDirectory()),
-    // Without a folder the app still works; nothing is kept between runs.
-    MemoryLocalStore(),
+    getApplicationSupportDirectory,
+    null,
   );
+  // Without a folder the app still works; nothing is kept between runs.
+  final LocalStore store = folder == null
+      ? MemoryLocalStore()
+      : FileLocalStore(folder);
+  // Online records (guest id, display name, room to rejoin) live apart.
+  final OnlineStore online = folder == null
+      ? MemoryOnlineStore()
+      : FileOnlineStore(
+          Directory('${folder.path}${Platform.pathSeparator}online'),
+        );
+  final activeRoom = await loadInitialActiveRoom(online);
   final match = await _orDefault('the saved match', store.loadMatch, null);
   final stats = await _orDefault('stats', store.loadStats, const LocalStats());
   final settings = await _orDefault(
@@ -44,6 +59,8 @@ Future<void> main() async {
         initialMatchProvider.overrideWithValue(match),
         initialStatsProvider.overrideWithValue(stats),
         initialSettingsProvider.overrideWithValue(settings),
+        onlineStoreProvider.overrideWithValue(online),
+        initialActiveRoomProvider.overrideWithValue(activeRoom),
       ],
       child: const TwentyNineApp(),
     ),

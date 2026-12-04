@@ -5,6 +5,7 @@ import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
+import '../table/table_model.dart' show SeatLabels;
 import 'felt_layout.dart';
 import 'playing_card.dart';
 import 'suit_text.dart';
@@ -428,7 +429,7 @@ class _TrumpSlotState extends ConsumerState<TrumpSlot>
       if (seventh != null) {
         add(SuitText(seventh, style: soft, textAlign: textAlign));
       }
-      final by = revealedByText(v, ctx.human);
+      final by = revealedByText(v, ctx.human, labels: ctx.labels);
       if (by.isNotEmpty) add(Text(by, style: soft, textAlign: textAlign));
     }
     const action = TextStyle(
@@ -749,7 +750,11 @@ class RevealBanner extends StatefulWidget {
     required this.human,
     this.alignment = Alignment.topCenter,
     this.compact = false,
+    this.labels,
   });
+
+  /// Seat names (online: real names); the offline names when null.
+  final SeatLabels? labels;
 
   /// A short screen: shorter text on one line, so the banner stays over the
   /// score bar instead of covering seats and the side rail.
@@ -780,7 +785,12 @@ class _RevealBannerState extends State<RevealBanner>
     super.didUpdateWidget(old);
     final o = old.view, n = widget.view;
     if (!o.trumpRevealed && n.trumpRevealed && o.handNumber == n.handNumber) {
-      _text = revealBannerText(n, widget.human, short: widget.compact);
+      _text = revealBannerText(
+        n,
+        widget.human,
+        short: widget.compact,
+        labels: widget.labels,
+      );
       _ctrl.forward(from: 0);
     } else if (n.handNumber != o.handNumber && _text != null) {
       _ctrl.stop();

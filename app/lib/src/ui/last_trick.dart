@@ -47,7 +47,7 @@ Future<void> showLastTrick(BuildContext context, TableCtx ctx) {
   final revealedHere = v.revealTrick == number && v.revealedBy != null;
   final summary = <Widget>[
     Text(
-      trickWonText(t.winner, t.points, h),
+      trickWonText(t.winner, t.points, h, labels: ctx.labels),
       textAlign: TextAlign.center,
       style: const TextStyle(
         color: Royal.gold,
@@ -61,9 +61,9 @@ Future<void> showLastTrick(BuildContext context, TableCtx ctx) {
         child: Text(
           v.revealForced
               ? 'Trump revealed in this trick: '
-                    '${seatRef(v.revealedBy!, h)} played the 7th card'
+                    '${seatRef(v.revealedBy!, h, labels: ctx.labels)} played the 7th card'
               : 'Trump revealed in this trick by '
-                    '${seatRef(v.revealedBy!, h)}',
+                    '${seatRef(v.revealedBy!, h, labels: ctx.labels)}',
           textAlign: TextAlign.center,
           style: const TextStyle(color: Colors.white, fontSize: 14),
         ),

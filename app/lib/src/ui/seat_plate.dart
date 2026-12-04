@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:engine_29/engine_29.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
@@ -361,13 +363,14 @@ class _SeatDot extends StatelessWidget {
   );
 }
 
-/// Online only: a gold ring around the on-turn human's avatar showing the
-/// time left until [deadline] (red for the last 5 s). Cosmetic: only the
-/// server decides timeouts (app.md §3.3).
+/// Online only: a gold ring around the on-turn human's avatar that drains
+/// until [deadline] (red for the last 5 s). Cosmetic: only the server
+/// decides timeouts (app.md §3.3).
 ///
-/// A placeholder: it is drawn from the time at build and does not animate
-/// on its own yet; the online table (step B7) will drive it.
-class TurnDeadlineRing extends StatelessWidget {
+/// It animates on its own from the moment it is shown (or [deadline]
+/// changes) and stops at the deadline. With animations disabled
+/// (`MediaQuery.disableAnimations`) it updates once a second instead.
+class TurnDeadlineRing extends StatefulWidget {
   const TurnDeadlineRing({super.key, required this.deadline, this.limit});
 
   /// When the turn ends, on the local clock.
@@ -376,20 +379,104 @@ class TurnDeadlineRing extends StatelessWidget {
   /// The full turn time, for the fraction left (a full ring if unknown).
   final Duration? limit;
 
+  /// The ring turns red with this much time left.
+  static const warnAt = Duration(seconds: 5);
+
+  @override
+  State<TurnDeadlineRing> createState() => _TurnDeadlineRingState();
+}
+
+class _TurnDeadlineRingState extends State<TurnDeadlineRing>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this)
+    ..addListener(_tick);
+
+  /// Time left when the countdown (re)started.
+  Duration _start = Duration.zero;
+  Timer? _seconds;
+  int _stepsDone = 0;
+  bool _reduced = false;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (!_started || reduced != _reduced) {
+      _started = true;
+      _reduced = reduced;
+      _restart();
+    }
+  }
+
+  @override
+  void didUpdateWidget(TurnDeadlineRing old) {
+    super.didUpdateWidget(old);
+    if (old.deadline != widget.deadline) _restart();
+  }
+
+  void _restart() {
+    _seconds?.cancel();
+    _ctrl.stop();
+    final left = widget.deadline.difference(DateTime.now());
+    _start = left > Duration.zero ? left : Duration.zero;
+    _stepsDone = 0;
+    if (_start == Duration.zero) {
+      _ctrl.value = 1;
+      return;
+    }
+    if (_reduced) {
+      // A static ring that steps once a second (app.md §7).
+      _seconds = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) return;
+        setState(() => _stepsDone++);
+        if (_left == Duration.zero) t.cancel();
+      });
+    } else {
+      _ctrl
+        ..duration = _start
+        ..forward(from: 0);
+    }
+  }
+
+  void _tick() {
+    if (mounted) setState(() {});
+  }
+
+  /// Time left now.
+  Duration get _left {
+    if (_reduced) {
+      final left = _start - Duration(seconds: _stepsDone);
+      return left > Duration.zero ? left : Duration.zero;
+    }
+    return _start * (1 - _ctrl.value);
+  }
+
+  @override
+  void dispose() {
+    _seconds?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final left = deadline.difference(DateTime.now());
-    final total = limit;
+    final left = _left;
+    final total = widget.limit;
     final fraction = total == null || total <= Duration.zero
         ? 1.0
         : (left.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+    final secs = (left.inMilliseconds / 1000).ceil();
     return IgnorePointer(
-      child: CircularProgressIndicator(
-        key: const ValueKey('turn-ring'),
-        value: fraction,
-        strokeWidth: 3,
-        color: left.inSeconds < 5 ? Colors.redAccent : Royal.gold,
-        backgroundColor: Colors.transparent,
+      child: Semantics(
+        label: secs <= 10 ? '$secs s left' : null,
+        child: CircularProgressIndicator(
+          key: const ValueKey('turn-ring'),
+          value: fraction,
+          strokeWidth: 3,
+          color: left < TurnDeadlineRing.warnAt ? Colors.redAccent : Royal.gold,
+          backgroundColor: Colors.transparent,
+        ),
       ),
     );
   }

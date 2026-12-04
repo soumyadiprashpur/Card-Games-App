@@ -3,6 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'game/game_controller.dart';
+import 'table/online_table_source.dart';
+import 'ui/friends/friends_hub.dart';
+import 'ui/friends/lobby_screen.dart';
+import 'ui/friends/room_guard.dart';
 import 'ui/home_screen.dart';
 import 'ui/info_screens.dart';
 import 'ui/table_screen.dart';
@@ -10,11 +14,37 @@ import 'ui/theme.dart';
 
 GoRouter buildRouter({required bool resumeMatch}) => GoRouter(
   // A match to go back to (in progress, or its final result unseen) opens
-  // straight onto the table.
+  // straight onto the table. A saved online room is offered on Home
+  // ("Rejoin room"), so starting the app never needs the network.
   initialLocation: resumeMatch ? '/table' : '/',
   routes: [
     GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
     GoRoute(path: '/table', builder: (_, _) => const TableScreen()),
+    GoRoute(path: '/friends', builder: (_, _) => const FriendsHubScreen()),
+    GoRoute(
+      path: '/friends/join',
+      builder: (_, state) =>
+          FriendsHubScreen(initialCode: state.uri.queryParameters['code']),
+    ),
+    GoRoute(
+      path: '/room/:code',
+      builder: (_, state) {
+        final code = state.pathParameters['code']!;
+        return RoomGuard(
+          code: code,
+          onTable: false,
+          child: LobbyScreen(code: code),
+        );
+      },
+    ),
+    GoRoute(
+      path: '/room/:code/table',
+      builder: (_, state) => RoomGuard(
+        code: state.pathParameters['code']!,
+        onTable: true,
+        child: const OnlineTableScope(child: TableScreen()),
+      ),
+    ),
     GoRoute(path: '/rules', builder: (_, _) => const RulesScreen()),
     GoRoute(path: '/stats', builder: (_, _) => const StatsScreen()),
     GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
