@@ -1,0 +1,235 @@
+/// Inspects outbound messages for hidden-information leaks (server.md §8.1,
+/// §9.2). Hook it into every `RecordingOutbox.onSend`; it must be called at
+/// send time, when the actor's room still holds the state the message was
+/// built from (the actor fans out synchronously right after each commit).
+library;
+
+import 'package:engine_29/engine_29.dart';
+
+import '../protocol/events.dart';
+import '../protocol/server_messages.dart';
+import '../room/room_actor.dart';
+import '../room/room_model.dart';
+
+class PrivacyAuditor {
+  final List<String> violations = [];
+  int messagesChecked = 0;
+  int statesChecked = 0;
+
+  /// States checked while some other seat held a hidden 7th card, or while
+  /// trump was hidden from the recipient (shows the scan covered them).
+  int hiddenSeventhChecks = 0;
+  int hiddenTrumpChecks = 0;
+
+  static const _forbiddenKeys = {
+    'hands',
+    'deck',
+    'matchSeed',
+    'faceDown',
+    'token',
+    'hostUid',
+    'bannedUids',
+    'dedupe',
+    'nextEntrant',
+  };
+
+  void _fail(String m) {
+    if (violations.length < 50) violations.add(m);
+  }
+
+  static bool _isCard(String s) {
+    if (s.length < 2 || s.length > 3) return false;
+    try {
+      Card.parse(s);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static void _walk(Object? v, void Function(String? key, Object? value) f,
+      [String? key]) {
+    f(key, v);
+    if (v is Map) {
+      v.forEach((k, x) => _walk(x, f, k as String));
+    } else if (v is List) {
+      for (final x in v) {
+        _walk(x, f, key);
+      }
+    }
+  }
+
+  static Set<String> _cardsIn(Object? v) {
+    final out = <String>{};
+    _walk(v, (_, x) {
+      if (x is String && _isCard(x)) out.add(x);
+    });
+    return out;
+  }
+
+  /// Checks one message sent to [recipientUid] by [actor].
+  void check(RoomActor actor, String recipientUid, ServerMsg msg,
+      Map<String, Object?> wire) {
+    messagesChecked++;
+    final room = actor.room;
+    final otherUids = {
+      for (final s in room.seats)
+        if (s.uid != null && s.uid != recipientUid) s.uid!
+    };
+    _walk(wire, (k, v) {
+      if (k != null && _forbiddenKeys.contains(k)) {
+        _fail('${msg.t} to $recipientUid has forbidden key "$k"');
+      }
+      if (k == 'uid' && msg is! Welcome) {
+        _fail('${msg.t} to $recipientUid carries a uid');
+      }
+      if (v is String && otherUids.contains(v)) {
+        _fail('${msg.t} to $recipientUid contains another player\'s uid');
+      }
+    });
+    if (msg is StateMsg) {
+      _checkState(actor, room, recipientUid, msg, wire);
+    } else if (msg is! Welcome) {
+      final cards = _cardsIn(wire);
+      if (cards.isNotEmpty) _fail('${msg.t} to $recipientUid has cards $cards');
+    }
+  }
+
+  /// Checks a message sent when the recipient is in no room (welcome,
+  /// left, roomClosed, errors outside a room): it must carry no cards and
+  /// no uid other than the recipient's own in `welcome`.
+  void checkDetached(
+      String recipientUid, ServerMsg msg, Map<String, Object?> wire) {
+    messagesChecked++;
+    if (msg is StateMsg) _fail('state sent to $recipientUid outside a room');
+    _walk(wire, (k, v) {
+      if (k != null && _forbiddenKeys.contains(k)) {
+        _fail('${msg.t} to $recipientUid has forbidden key "$k"');
+      }
+      if (k == 'uid' && (msg is! Welcome || v != recipientUid)) {
+        _fail('${msg.t} to $recipientUid carries a uid');
+      }
+    });
+    if (msg is! Welcome && _cardsIn(wire).isNotEmpty) {
+      _fail('${msg.t} to $recipientUid has cards');
+    }
+  }
+
+  void _checkState(RoomActor actor, Room room, String uid, StateMsg msg,
+      Map<String, Object?> wire) {
+    statesChecked++;
+    final seat = room.seatOf(uid);
+    final s = room.match?.state;
+    if (seat == null || s == null) {
+      _fail('state sent to $uid who has no seat/match');
+      return;
+    }
+    final view = (wire['view'] as Map).cast<String, Object?>();
+    if (view['seat'] != seat) {
+      _fail('state to seat $seat has view of ${view['seat']}');
+    }
+    if (msg.stateVersion != s.stateVersion) {
+      _fail('state version ${msg.stateVersion} != room ${s.stateVersion}');
+    }
+    // The view must be exactly this seat's SeatView.
+    final expected = Engine.viewFor(s, seat).toJson();
+    if (!_deepEq(view, expected)) {
+      _fail('view for seat $seat differs from viewFor');
+    }
+
+    final isBidder = s.bidder == seat;
+    final played = <String>{
+      for (final t in s.completedTricks)
+        for (final p in t.cards) p.card.code,
+      for (final p in s.currentTrick) p.card.code,
+    };
+    final allowed = <String>{
+      for (final c in s.hands[seat]) c.code,
+      if (isBidder && s.faceDown != null) s.faceDown!.code,
+      ...played,
+      if (s.revealedTrumpCard != null) s.revealedTrumpCard!.code,
+    };
+    final viewNoResult = Map.of(view)..remove('lastHandResult');
+    final leaked = _cardsIn(viewNoResult).difference(allowed);
+    if (leaked.isNotEmpty) _fail('view for seat $seat leaks cards $leaked');
+    final hr = view['lastHandResult'];
+    if (_cardsIn(hr).isNotEmpty) _fail('lastHandResult carries cards');
+
+    final hidden = !isBidder && !s.trumpRevealed && s.bidder != null;
+    if (hidden && s.trumpChoice != null) {
+      hiddenTrumpChecks++;
+      if (view['trumpChoice'] != null || view['trumpSuit'] != null) {
+        _fail('trump visible to non-bidder seat $seat before reveal');
+      }
+      if (view['myFaceDownCard'] != null || view['hasFaceDownCard'] == true) {
+        _fail('face-down info visible to non-bidder seat $seat');
+      }
+      final events = [for (final e in msg.events) e.toJson()..remove('result')];
+      var found = false;
+      _walk([viewNoResult, events], (_, v) {
+        if (v == s.trumpChoice!.name) found = true;
+      });
+      if (found) _fail('trump choice name sent to non-bidder seat $seat');
+    }
+    if (!isBidder && s.faceDown != null) {
+      hiddenSeventhChecks++;
+      if (_cardsIn(wire).contains(s.faceDown!.code)) {
+        _fail('hidden 7th card ${s.faceDown} sent to seat $seat');
+      }
+    }
+
+    // Events: whitelisted shapes; cards only the ones just played/revealed.
+    final a = actor.lastAction;
+    final eventsJson = [for (final e in msg.events) e.toJson()];
+    final handEnded = msg.events.any((e) => e.kind == EventKind.handEnded);
+    final eventCards =
+        _cardsIn([for (final e in eventsJson) Map.of(e)..remove('result')]);
+    if (handEnded) {
+      final card =
+          a?.move is PlayCardMove ? (a!.move as PlayCardMove).card.code : null;
+      final bad = eventCards.where((c) => c != card).toSet();
+      if (bad.isNotEmpty) _fail('hand-end events carry cards $bad');
+    } else {
+      final bad = eventCards.difference(allowed);
+      if (bad.isNotEmpty) _fail('events leak cards $bad to seat $seat');
+    }
+    for (final e in msg.events) {
+      if (e.kind == EventKind.trumpChosen &&
+          (e.fields.keys.toSet().difference({'seat'}).isNotEmpty)) {
+        _fail('trumpChosen carries ${e.fields.keys}');
+      }
+      if (e.v != msg.stateVersion) {
+        _fail('event version ${e.v} != ${msg.stateVersion}');
+      }
+    }
+
+    // Legal moves only for the seat on turn, only from its own cards.
+    if (msg.legal.isNotEmpty) {
+      if (s.turn != seat) _fail('legal moves sent to seat $seat off turn');
+      for (final m in msg.legal) {
+        if (m is PlayCardMove && !allowed.contains(m.card.code)) {
+          _fail('legal move with foreign card ${m.card}');
+        }
+      }
+    }
+  }
+
+  static bool _deepEq(Object? a, Object? b) {
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final k in a.keys) {
+        if (!b.containsKey(k) || !_deepEq(a[k], b[k])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_deepEq(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map || b is Map || a is List || b is List) return false;
+    return a == b;
+  }
+}

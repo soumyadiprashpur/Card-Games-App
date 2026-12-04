@@ -158,6 +158,66 @@ class SeatView {
   final HandResult? lastHandResult;
   final int? winnerTeam;
 
+  /// Rebuilds a view from [toJson] output (e.g. a client receiving it from
+  /// the server). Throws a [FormatException] or [TypeError] on bad input.
+  factory SeatView.fromJson(Map<String, Object?> j) {
+    Map<String, Object?> obj(Object? v) => (v as Map).cast<String, Object?>();
+    Card? card(Object? v) => v == null ? null : Card.parse(v as String);
+    List<int> ints(Object? v) => List.unmodifiable((v as List).cast<int>());
+    return SeatView._(
+      seat: j['seat'] as int,
+      stateVersion: j['stateVersion'] as int,
+      phase: Phase.values.byName(j['phase'] as String),
+      handNumber: j['handNumber'] as int,
+      dealer: j['dealer'] as int,
+      turn: j['turn'] as int?,
+      scores: ints(j['scores']),
+      myHand: List.unmodifiable(
+          [for (final c in j['myHand'] as List) Card.parse(c as String)]),
+      handCounts: ints(j['handCounts']),
+      auction: List.unmodifiable(
+          [for (final a in j['auction'] as List) AuctionCall.fromJson(obj(a))]),
+      passed: List.unmodifiable((j['passed'] as List).cast<bool>()),
+      highBid: j['highBid'] as int?,
+      highBidder: j['highBidder'] as int?,
+      auctionHolder: j['auctionHolder'] as int?,
+      auctionChallenger: j['auctionChallenger'] as int?,
+      bidder: j['bidder'] as int?,
+      bid: j['bid'] as int?,
+      trumpChoice: j['trumpChoice'] == null
+          ? null
+          : TrumpChoice.values.byName(j['trumpChoice'] as String),
+      hasFaceDownCard: j['hasFaceDownCard'] as bool,
+      myFaceDownCard: card(j['myFaceDownCard']),
+      trumpSuit: j['trumpSuit'] == null
+          ? null
+          : Suit.fromCode(j['trumpSuit'] as String),
+      trumpRevealed: j['trumpRevealed'] as bool,
+      revealedTrumpCard: card(j['revealedTrumpCard']),
+      revealedBy: j['revealedBy'] as int?,
+      revealTrick: j['revealTrick'] as int?,
+      revealForced: j['revealForced'] as bool? ?? false,
+      multiplier: j['multiplier'] as int,
+      doubledBy: j['doubledBy'] as int?,
+      redoubledBy: j['redoubledBy'] as int?,
+      trickNumber: j['trickNumber'] as int,
+      currentTrick: List.unmodifiable([
+        for (final p in j['currentTrick'] as List) PlayedCard.fromJson(obj(p))
+      ]),
+      completedTricks: List.unmodifiable([
+        for (final t in j['completedTricks'] as List)
+          CompletedTrick.fromJson(obj(t))
+      ]),
+      cardPoints: ints(j['cardPoints']),
+      mustPlayTrump: j['mustPlayTrump'] as bool,
+      pairClaimedBy: j['pairClaimedBy'] as int?,
+      lastHandResult: j['lastHandResult'] == null
+          ? null
+          : HandResult.fromJson(obj(j['lastHandResult'])),
+      winnerTeam: j['winnerTeam'] as int?,
+    );
+  }
+
   Map<String, Object?> toJson() => {
         'seat': seat,
         'stateVersion': stateVersion,

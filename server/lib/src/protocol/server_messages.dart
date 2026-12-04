@@ -1,0 +1,441 @@
+/// Server → client messages of protocol v1 (server.md §4.3).
+///
+/// Privacy by construction (§4.4): no [ServerMsg] can hold a `MatchState`.
+/// The only game data type is [SeatView] (one seat's view) and [Move]s.
+library;
+
+import 'package:engine_29/engine_29.dart';
+
+import 'errors.dart';
+import 'events.dart';
+
+sealed class ServerMsg {
+  const ServerMsg({this.re});
+
+  /// Echo of the request's `rid` (direct replies only).
+  final String? re;
+
+  String get t;
+  Map<String, Object?> body();
+
+  Map<String, Object?> toJson() => {
+        't': t,
+        if (re != null) 're': re,
+        ...body(),
+      };
+
+  /// Parses a server message (used by test clients and the S2 harness).
+  /// Returns null for an unknown `t` (clients ignore those, app.md §4.4).
+  static ServerMsg? fromJson(Map<String, Object?> j) {
+    final re = j['re'] as String?;
+    List<Map<String, Object?>> objs(Object? v) => [
+          for (final e in (v as List? ?? const []))
+            (e as Map).cast<String, Object?>()
+        ];
+    return switch (j['t']) {
+      'welcome' => Welcome(
+          re: re,
+          uid: j['uid'] as String,
+          name: j['name'] as String,
+          serverNow: j['serverNow'] as int,
+          protocol: j['protocol'] as int,
+          roomId: j['roomId'] as String?,
+        ),
+      'room' => RoomMsg(re: re, info: RoomInfo.fromJson(j)),
+      'state' => StateMsg(
+          re: re,
+          roomId: j['roomId'] as String,
+          stateVersion: j['stateVersion'] as int,
+          view: SeatView.fromJson((j['view'] as Map).cast<String, Object?>()),
+          legal: [for (final m in objs(j['legal'])) Move.fromJson(m)],
+          turnSeat: j['turnSeat'] as int?,
+          turnDeadline: j['turnDeadline'] as int?,
+          pauseUntil: j['pauseUntil'] as int?,
+          serverNow: j['serverNow'] as int,
+          canSkip: j['canSkip'] as bool,
+          skip: (j['skip'] as Map?)?.cast<String, Object?>(),
+          seats: [for (final s in objs(j['seats'])) SeatStatus.fromJson(s)],
+          events: [for (final e in objs(j['events'])) PublicEvent.fromJson(e)],
+        ),
+      'actionResult' => ActionResult(
+          re: re,
+          actionId: j['actionId'] as String,
+          accepted: j['accepted'] as bool,
+          duplicate: j['duplicate'] as bool,
+          code: j['code'] == null
+              ? null
+              : ErrorCode.fromWire(j['code'] as String),
+          stateVersion: j['stateVersion'] as int,
+          retryable: j['retryable'] as bool? ?? false,
+        ),
+      'error' => ErrorMsg(
+          re: re,
+          code: ErrorCode.fromWire(j['code'] as String),
+          message: j['message'] as String,
+          retryable: j['retryable'] as bool,
+          retryAfterMs: j['retryAfterMs'] as int?,
+          minAppVersion: j['minAppVersion'] as String?,
+          roomId: j['roomId'] as String?,
+        ),
+      'pong' =>
+        Pong(re: re, ts: j['ts'] as int, serverNow: j['serverNow'] as int),
+      'kicked' => const Kicked(),
+      'left' => Left(re: re),
+      'roomClosed' => RoomClosed(reason: j['reason'] as String),
+      'serverRestarting' =>
+        ServerRestarting(retryAfterMs: j['retryAfterMs'] as int),
+      _ => null,
+    };
+  }
+}
+
+class Welcome extends ServerMsg {
+  const Welcome({
+    super.re,
+    required this.uid,
+    required this.name,
+    required this.serverNow,
+    this.protocol = 1,
+    this.roomId,
+  });
+
+  /// The recipient's own uid (never another player's).
+  final String uid;
+  final String name;
+  final int serverNow;
+  final int protocol;
+
+  /// Set when the uid has an open room it can resume.
+  final String? roomId;
+  @override
+  String get t => 'welcome';
+  @override
+  Map<String, Object?> body() => {
+        'uid': uid,
+        'name': name,
+        'serverNow': serverNow,
+        'protocol': protocol,
+        if (roomId != null) 'roomId': roomId,
+      };
+}
+
+/// One seat as shown in the lobby / room message. Never carries a uid.
+class SeatInfoView {
+  const SeatInfoView({
+    required this.seat,
+    required this.kind,
+    this.playerId,
+    this.name,
+    required this.ready,
+    required this.connected,
+    required this.control,
+    required this.away,
+    required this.leftMatch,
+  });
+  final int seat;
+
+  /// `empty` / `human` / `bot`.
+  final String kind;
+  final String? playerId;
+  final String? name;
+  final bool ready;
+  final bool connected;
+
+  /// `human` / `bot`.
+  final String control;
+  final bool away;
+  final bool leftMatch;
+
+  Map<String, Object?> toJson() => {
+        'seat': seat,
+        'kind': kind,
+        if (playerId != null) 'playerId': playerId,
+        if (name != null) 'name': name,
+        'ready': ready,
+        'connected': connected,
+        'control': control,
+        'away': away,
+        'leftMatch': leftMatch,
+      };
+
+  factory SeatInfoView.fromJson(Map<String, Object?> j) => SeatInfoView(
+        seat: j['seat'] as int,
+        kind: j['kind'] as String,
+        playerId: j['playerId'] as String?,
+        name: j['name'] as String?,
+        ready: j['ready'] as bool,
+        connected: j['connected'] as bool,
+        control: j['control'] as String,
+        away: j['away'] as bool,
+        leftMatch: j['leftMatch'] as bool,
+      );
+}
+
+class RoomInfo {
+  const RoomInfo({
+    required this.roomId,
+    required this.code,
+    required this.status,
+    required this.hostPlayerId,
+    required this.botDifficulty,
+    required this.youPlayerId,
+    required this.youSeat,
+    required this.seats,
+    required this.teamWins,
+    required this.matchNo,
+  });
+  final String roomId;
+  final String code;
+
+  /// `lobby` / `playing` / `closed`.
+  final String status;
+  final String? hostPlayerId;
+
+  /// `easy` / `hard`.
+  final String botDifficulty;
+  final String? youPlayerId;
+  final int? youSeat;
+  final List<SeatInfoView> seats;
+  final List<int> teamWins;
+  final int matchNo;
+
+  Map<String, Object?> toJson() => {
+        'roomId': roomId,
+        'code': code,
+        'status': status,
+        'hostPlayerId': hostPlayerId,
+        'botDifficulty': botDifficulty,
+        'you': {'playerId': youPlayerId, 'seat': youSeat},
+        'seats': [for (final s in seats) s.toJson()],
+        'teamWins': teamWins,
+        'matchNo': matchNo,
+      };
+
+  factory RoomInfo.fromJson(Map<String, Object?> j) {
+    final you = (j['you'] as Map).cast<String, Object?>();
+    return RoomInfo(
+      roomId: j['roomId'] as String,
+      code: j['code'] as String,
+      status: j['status'] as String,
+      hostPlayerId: j['hostPlayerId'] as String?,
+      botDifficulty: j['botDifficulty'] as String,
+      youPlayerId: you['playerId'] as String?,
+      youSeat: you['seat'] as int?,
+      seats: [
+        for (final s in j['seats'] as List)
+          SeatInfoView.fromJson((s as Map).cast<String, Object?>())
+      ],
+      teamWins: (j['teamWins'] as List).cast<int>(),
+      matchNo: j['matchNo'] as int,
+    );
+  }
+}
+
+class RoomMsg extends ServerMsg {
+  const RoomMsg({super.re, required this.info});
+  final RoomInfo info;
+  @override
+  String get t => 'room';
+  @override
+  Map<String, Object?> body() => info.toJson();
+}
+
+/// Per-seat control/connection summary inside `state`.
+class SeatStatus {
+  const SeatStatus({
+    required this.seat,
+    required this.control,
+    required this.connected,
+    required this.away,
+  });
+  final int seat;
+  final String control;
+  final bool connected;
+  final bool away;
+  Map<String, Object?> toJson() =>
+      {'seat': seat, 'control': control, 'connected': connected, 'away': away};
+  factory SeatStatus.fromJson(Map<String, Object?> j) => SeatStatus(
+        seat: j['seat'] as int,
+        control: j['control'] as String,
+        connected: j['connected'] as bool,
+        away: j['away'] as bool,
+      );
+}
+
+class StateMsg extends ServerMsg {
+  const StateMsg({
+    super.re,
+    required this.roomId,
+    required this.stateVersion,
+    required this.view,
+    required this.legal,
+    this.turnSeat,
+    this.turnDeadline,
+    this.pauseUntil,
+    required this.serverNow,
+    required this.canSkip,
+    this.skip,
+    required this.seats,
+    required this.events,
+  });
+  final String roomId;
+  final int stateVersion;
+
+  /// The recipient's own view — the only game state a client ever gets.
+  final SeatView view;
+
+  /// Empty unless it is the recipient's turn and its seat is human-controlled.
+  final List<Move> legal;
+  final int? turnSeat;
+  final int? turnDeadline;
+  final int? pauseUntil;
+  final int serverNow;
+  final bool canSkip;
+
+  /// `{votes:[seat], needed:[seat]}` (S3, Skip online).
+  final Map<String, Object?>? skip;
+  final List<SeatStatus> seats;
+
+  /// Events produced by the action that led to [stateVersion]; empty on a
+  /// resync.
+  final List<PublicEvent> events;
+
+  @override
+  String get t => 'state';
+  @override
+  Map<String, Object?> body() => {
+        'roomId': roomId,
+        'stateVersion': stateVersion,
+        'view': view.toJson(),
+        'legal': [for (final m in legal) m.toJson()],
+        'turnSeat': turnSeat,
+        'turnDeadline': turnDeadline,
+        'pauseUntil': pauseUntil,
+        'serverNow': serverNow,
+        'canSkip': canSkip,
+        if (skip != null) 'skip': skip,
+        'seats': [for (final s in seats) s.toJson()],
+        'events': [for (final e in events) e.toJson()],
+      };
+}
+
+class ActionResult extends ServerMsg {
+  const ActionResult({
+    super.re,
+    required this.actionId,
+    required this.accepted,
+    this.duplicate = false,
+    this.code,
+    required this.stateVersion,
+    this.retryable = false,
+  });
+  final String actionId;
+  final bool accepted;
+  final bool duplicate;
+  final ErrorCode? code;
+
+  /// The room's current version.
+  final int stateVersion;
+  final bool retryable;
+
+  ActionResult asDuplicate({String? re, required int stateVersion}) =>
+      ActionResult(
+        re: re,
+        actionId: actionId,
+        accepted: accepted,
+        duplicate: true,
+        code: code,
+        stateVersion: stateVersion,
+        retryable: retryable,
+      );
+
+  @override
+  String get t => 'actionResult';
+  @override
+  Map<String, Object?> body() => {
+        'actionId': actionId,
+        'accepted': accepted,
+        'duplicate': duplicate,
+        if (code != null) 'code': code!.wire,
+        'stateVersion': stateVersion,
+        if (retryable) 'retryable': true,
+      };
+}
+
+class ErrorMsg extends ServerMsg {
+  ErrorMsg({
+    super.re,
+    required this.code,
+    required this.message,
+    bool? retryable,
+    this.retryAfterMs,
+    this.minAppVersion,
+    this.roomId,
+  }) : retryable = retryable ?? code.retryable;
+
+  factory ErrorMsg.from(ProtocolException e, {String? re}) =>
+      ErrorMsg(re: re, code: e.code, message: e.message, roomId: e.roomId);
+
+  final ErrorCode code;
+  final String message;
+  final bool retryable;
+  final int? retryAfterMs;
+  final String? minAppVersion;
+  final String? roomId;
+  @override
+  String get t => 'error';
+  @override
+  Map<String, Object?> body() => {
+        'code': code.wire,
+        'message': message,
+        'retryable': retryable,
+        if (retryAfterMs != null) 'retryAfterMs': retryAfterMs,
+        if (minAppVersion != null) 'minAppVersion': minAppVersion,
+        if (roomId != null) 'roomId': roomId,
+      };
+}
+
+class Pong extends ServerMsg {
+  const Pong({super.re, required this.ts, required this.serverNow});
+  final int ts;
+  final int serverNow;
+  @override
+  String get t => 'pong';
+  @override
+  Map<String, Object?> body() => {'ts': ts, 'serverNow': serverNow};
+}
+
+class Kicked extends ServerMsg {
+  const Kicked();
+  @override
+  String get t => 'kicked';
+  @override
+  Map<String, Object?> body() => const {};
+}
+
+class Left extends ServerMsg {
+  const Left({super.re});
+  @override
+  String get t => 'left';
+  @override
+  Map<String, Object?> body() => const {};
+}
+
+/// Reasons: `idle`, `expired`, `hostClosed`, `empty`.
+class RoomClosed extends ServerMsg {
+  const RoomClosed({required this.reason});
+  final String reason;
+  @override
+  String get t => 'roomClosed';
+  @override
+  Map<String, Object?> body() => {'reason': reason};
+}
+
+class ServerRestarting extends ServerMsg {
+  const ServerRestarting({required this.retryAfterMs});
+  final int retryAfterMs;
+  @override
+  String get t => 'serverRestarting';
+  @override
+  Map<String, Object?> body() => {'retryAfterMs': retryAfterMs};
+}

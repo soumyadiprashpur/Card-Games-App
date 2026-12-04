@@ -1,0 +1,1174 @@
+/// The single writer of one room (server.md §3.3).
+///
+/// Every input — client commands, bot results, timer fires, connects and
+/// disconnects — becomes a command in a FIFO mailbox, processed one at a
+/// time and awaited to completion (including the store commit). A change is
+/// built as a new immutable [Room], committed to the [RoomStore] together
+/// with its revision, dedupe entry and action-log entry, and only then
+/// swapped in and fanned out. Nobody sees a change that is not persisted.
+library;
+
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:engine_29/engine_29.dart';
+
+import '../bots/bot_runner.dart';
+import '../clock/clock.dart';
+import '../config.dart';
+import '../net/outbox.dart';
+import '../protocol/client_messages.dart';
+import '../protocol/errors.dart';
+import '../protocol/events.dart';
+import '../protocol/server_messages.dart';
+import '../store/room_store.dart';
+import 'codes.dart';
+import 'events.dart';
+import 'room_model.dart';
+import 'room_policy.dart';
+
+typedef LogFn = void Function(String message);
+
+/// Told about room changes (the registry keeps its code / membership
+/// indexes with it).
+abstract interface class RoomListener {
+  /// After every successful commit (membership, status or host may differ).
+  void onRoomChanged(RoomActor actor);
+
+  /// The room is closed or evicted; drop it from memory.
+  void onRoomGone(RoomActor actor);
+}
+
+enum _CommitOutcome { ok, unavailable, conflict }
+
+class _HandGate {
+  _HandGate(this.handNumber, this.untilMs);
+  final int handNumber;
+  final int untilMs;
+  final Set<int> acked = {};
+  ClockTimer? timer;
+}
+
+class RoomActor implements RoomControl {
+  RoomActor({
+    required Room room,
+    required int revision,
+    required this.store,
+    required this.bots,
+    required this.clock,
+    required this.config,
+    required this.ids,
+    RoomPolicy? policy,
+    this.listener,
+    LogFn? log,
+  })  : _room = room,
+        _revision = revision,
+        policy = policy ?? RoomPolicy(),
+        _log = log ?? _noLog {
+    this.policy.bind(this);
+  }
+
+  static void _noLog(String _) {}
+
+  final RoomStore store;
+  final BotRunner bots;
+  @override
+  final Clock clock;
+  @override
+  final ServerConfig config;
+  final IdGenerator ids;
+  final RoomPolicy policy;
+  final RoomListener? listener;
+  final LogFn _log;
+
+  Room _room;
+  int _revision;
+  bool _gone = false;
+
+  /// uid → newest connection of that seated human.
+  final Map<String, Outbox> _outboxes = {};
+
+  Future<void> _tail = Future<void>.value();
+  int _queued = 0;
+
+  ClockTimer? _botTimer;
+  Future<void>? _botInFlight;
+  _HandGate? _gate;
+  List<PublicEvent> _lastEvents = const [];
+
+  /// In-memory cache of rejected results: `seat:actionId` → result.
+  final LinkedHashMap<String, ActionResult> _rejected = LinkedHashMap();
+
+  /// The state before / the action of the last accepted game action (used
+  /// by the privacy auditor and diagnostics).
+  MatchState? lastPrevState;
+  GameAction? lastAction;
+
+  @override
+  Room get room => _room;
+  int get revision => _revision;
+  String get roomId => _room.roomId;
+  bool get isGone => _gone;
+
+  // ------------------------------------------------------------ mailbox
+
+  Future<T> _run<T>(Future<T> Function() work) {
+    final c = Completer<T>();
+    _queued++;
+    _tail = _tail.then((_) async {
+      try {
+        c.complete(await work());
+      } catch (e, st) {
+        c.completeError(e, st);
+      } finally {
+        _queued--;
+      }
+    });
+    return c.future;
+  }
+
+  @override
+  Future<T> enqueue<T>(Future<T> Function() work) => _run(work);
+
+  /// Completes when the mailbox is empty and no bot decision is in flight.
+  Future<void> whenIdle() async {
+    while (true) {
+      await _tail;
+      final b = _botInFlight;
+      if (b != null) {
+        await b;
+        continue;
+      }
+      if (_queued == 0) return;
+    }
+  }
+
+  /// Runs a client command, turning a [ProtocolException] into an `error`
+  /// reply and anything else into `internal`.
+  Future<void> _client(Outbox out, String? re, Future<void> Function() work) =>
+      _run(() async {
+        if (_gone) {
+          out.send(ErrorMsg(
+              re: re,
+              code: ErrorCode.roomNotFound,
+              message: 'Room is closed.'));
+          return;
+        }
+        try {
+          await work();
+        } on ProtocolException catch (e) {
+          out.send(ErrorMsg.from(e, re: re));
+        } catch (e, st) {
+          _log('internal error in room $roomId: $e\n$st');
+          out.send(ErrorMsg(
+              re: re, code: ErrorCode.internal, message: 'Internal error.'));
+        }
+      });
+
+  // ------------------------------------------------------- public inputs
+
+  /// A seated member (re)connects: newest connection wins. Sends `room`,
+  /// plus `state` if a match exists. Unknown uid → `room_not_found`.
+  Future<void> attach(String uid, Outbox out, {String? re}) =>
+      _client(out, re, () async => _attach(uid, out, re));
+
+  /// The connection [out] of [uid] went away (ignored if it is not the
+  /// newest one).
+  Future<void> detach(String uid, Outbox out) => _run(() async {
+        if (_gone) return;
+        final cur = _outboxes[uid];
+        if (cur == null || cur.id != out.id) return;
+        _outboxes.remove(uid);
+        final seat = _room.seatOf(uid);
+        _broadcastRoom();
+        if (seat != null) policy.onConnectionChanged(seat, false);
+        _checkGate();
+        _scheduleBot();
+      });
+
+  /// `joinRoom` for this room (the registry found it by code).
+  Future<void> join(String uid, String name, JoinRoom msg, Outbox out) =>
+      _client(out, msg.rid, () => _join(uid, name, msg, out));
+
+  /// Any in-room client message (everything except hello / createRoom /
+  /// joinRoom / ping). [uid] comes from the authenticated connection.
+  Future<void> handle(String uid, ClientMsg msg, Outbox out) =>
+      _client(out, msg.rid, () async {
+        final seat = _room.seatOf(uid);
+        if (seat == null) {
+          throw const ProtocolException(
+              ErrorCode.notInRoom, 'You are not in this room.');
+        }
+        // A connection that was replaced (closed) cannot act any more; any
+        // other connection of this uid becomes the current one.
+        if (out.isClosed) return;
+        if (_outboxes[uid]?.id != out.id) _attach(uid, out, null, quiet: true);
+        switch (msg) {
+          case ActionMsg():
+            await _action(
+              seat: seat,
+              actionId: msg.actionId,
+              expectedVersion: msg.expectedVersion,
+              move: msg.move,
+              source: ActionSource.human,
+              replyTo: out,
+              re: msg.rid,
+            );
+          case Sit():
+            await _sit(seat, msg, out);
+          case Swap():
+            await _swap(uid, msg, out);
+          case Kick():
+            await _kick(uid, msg, out);
+          case SetBots():
+            await _setBots(uid, msg, out);
+          case Ready():
+            await _ready(seat, msg, out);
+          case Start():
+            await _start(uid, msg, out);
+          case HandAck():
+            _handAck(seat, msg.handNumber);
+          case ReclaimSeat():
+            await _reclaim(seat, msg, out);
+          case SkipVote():
+            await policy.onSkipVote(seat, msg.accept);
+          case Leave():
+            await _leave(uid, seat, msg, out);
+          case Hello() || CreateRoom() || JoinRoom() || Ping():
+            throw const ProtocolException(
+                ErrorCode.badRequest, 'Not a room command.');
+        }
+      });
+
+  // ----------------------------------------------------- RoomControl (S3)
+
+  @override
+  bool isConnected(int seat) {
+    final s = _room.seats[seat];
+    return s.isMember && _outboxes.containsKey(s.uid);
+  }
+
+  @override
+  bool get handPauseActive => _gate != null;
+
+  @override
+  bool get anyHumanConnected {
+    for (var i = 0; i < 4; i++) {
+      if (isConnected(i)) return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> timeoutMove(int seat, int expectedVersion) => _run(() async {
+        final m = _room.match;
+        if (_gone || _room.status != RoomStatus.playing || m == null) return;
+        final s = m.state;
+        if (s.stateVersion != expectedVersion || s.turn != seat) return;
+        if (_room.seats[seat].control != SeatControl.human) return;
+        final move = await bots.decide(BotJob(
+            roomId: roomId,
+            state: s,
+            seat: seat,
+            difficulty: _room.botDifficulty));
+        await _action(
+          seat: seat,
+          actionId: 'to-$expectedVersion',
+          expectedVersion: expectedVersion,
+          move: move,
+          source: ActionSource.timeout,
+        );
+      });
+
+  @override
+  Future<void> setSeatControl(int seat, SeatControl control, {bool? away}) =>
+      _run(() async {
+        if (_gone) return;
+        final cur = _room.seats[seat];
+        if (!cur.isHuman || (cur.leftMatch && control == SeatControl.human)) {
+          return;
+        }
+        final next = _room.withSeat(
+            seat,
+            cur.copyWith(
+                control: control,
+                away: away ?? (control == SeatControl.human ? false : cur.away),
+                pendingReclaim: false,
+                timeouts: control == SeatControl.human ? 0 : cur.timeouts));
+        if (await _commitAndNotify(next) != _CommitOutcome.ok) return;
+        _broadcastRoom();
+        if (_room.match != null) _broadcastState(const []);
+        _scheduleBot();
+      });
+
+  @override
+  Future<void> migrateHost() => _run(() async {
+        if (_gone) return;
+        final next = _withMigratedHost(_room);
+        if (next == null) {
+          await _close('empty');
+          return;
+        }
+        if (next.hostUid == _room.hostUid) return;
+        if (await _commitAndNotify(next) != _CommitOutcome.ok) return;
+        _broadcastRoom();
+      });
+
+  @override
+  Future<void> closeRoom(String reason) => _run(() async {
+        if (!_gone) await _close(reason);
+      });
+
+  // ------------------------------------------------------------- commits
+
+  int get _now => clock.nowMs();
+
+  StoredRoom _stored(Room r, int revision) => StoredRoom(
+        roomId: r.roomId,
+        code: r.code,
+        status: r.status.name,
+        revision: revision,
+        memberUids:
+            r.status == RoomStatus.closed ? const [] : r.memberUids.toList(),
+        snapshot: r.toJson(),
+        updatedAtMs: r.updatedAtMs,
+        expireAtMs: r.updatedAtMs + config.closedRetention.inMilliseconds,
+      );
+
+  /// Commits [next] (atomic with [action]); on success swaps it in.
+  Future<_CommitOutcome> _commit(Room next, {CommittedAction? action}) async {
+    next = next.copyWith(updatedAtMs: _now);
+    final rev = _revision + 1;
+    final row = _stored(next, rev);
+    for (var attempt = 1;; attempt++) {
+      try {
+        await store.commit(RoomCommit(
+          room: row,
+          expectedRevision: _revision,
+          action: action == null
+              ? null
+              : CommittedAction(
+                  roomId: action.roomId,
+                  revision: rev,
+                  matchNo: action.matchNo,
+                  stateVersion: action.stateVersion,
+                  seat: action.seat,
+                  actionId: action.actionId,
+                  source: action.source,
+                  move: action.move,
+                  atMs: next.updatedAtMs,
+                ),
+        ));
+        _room = next;
+        _revision = rev;
+        return _CommitOutcome.ok;
+      } on StoreConflictException catch (e) {
+        _log('room $roomId commit conflict: $e');
+        _evict();
+        return _CommitOutcome.conflict;
+      } on StoreUnavailableException catch (e) {
+        _log('room $roomId commit failed (attempt $attempt): $e');
+        if (attempt >= config.commitAttempts) return _CommitOutcome.unavailable;
+      }
+    }
+  }
+
+  /// Commit plus listener/policy notification for non-action changes.
+  Future<_CommitOutcome> _commitAndNotify(Room next) async {
+    final prev = _room;
+    final r = await _commit(next);
+    if (r == _CommitOutcome.ok) {
+      listener?.onRoomChanged(this);
+      policy.onCommitted(CommitInfo(prev: prev, next: _room));
+    }
+    return r;
+  }
+
+  /// Lobby commands: commit or answer `storage_unavailable`.
+  Future<bool> _commitLobby(Room next) async {
+    final r = await _commitAndNotify(next);
+    if (r == _CommitOutcome.unavailable) {
+      throw const ProtocolException(
+          ErrorCode.storageUnavailable, 'Could not save; try again.');
+    }
+    return r == _CommitOutcome.ok;
+  }
+
+  void _evict() {
+    for (final o in _outboxes.values) {
+      o.send(ErrorMsg(
+          code: ErrorCode.roomMoved, message: 'Room moved; reconnect.'));
+      o.close(4001, 'room_moved');
+    }
+    _shutdown();
+  }
+
+  void _shutdown() {
+    _gone = true;
+    _outboxes.clear();
+    _botTimer?.cancel();
+    _botTimer = null;
+    _gate?.timer?.cancel();
+    _gate = null;
+    policy.dispose();
+    listener?.onRoomGone(this);
+  }
+
+  Future<void> _close(String reason) async {
+    final next = _room.copyWith(status: RoomStatus.closed, closeReason: reason);
+    final r = await _commit(next);
+    if (r == _CommitOutcome.conflict) return; // already evicted
+    if (r == _CommitOutcome.unavailable) {
+      // Keep going: the room is closed in memory; the store row expires.
+      _log('room $roomId: close not persisted');
+      _room = next;
+    }
+    for (final o in _outboxes.values) {
+      o.send(RoomClosed(reason: reason));
+    }
+    _shutdown();
+  }
+
+  // --------------------------------------------------------------- fan-out
+
+  SeatInfoView _seatView(int i) {
+    final s = _room.seats[i];
+    return SeatInfoView(
+      seat: i,
+      kind: s.kind.name,
+      playerId: s.playerId,
+      name: s.name,
+      ready: s.isBot || (s.isHuman && (s.ready || s.uid == _room.hostUid)),
+      connected: s.isBot || isConnected(i),
+      control: s.isEmpty ? 'human' : s.control.name,
+      away: s.away,
+      leftMatch: s.leftMatch,
+    );
+  }
+
+  RoomInfo roomInfoFor(String? uid) {
+    final seat = uid == null ? null : _room.seatOf(uid);
+    final hostSeat = _room.hostSeat;
+    return RoomInfo(
+      roomId: _room.roomId,
+      code: _room.code,
+      status: _room.status.name,
+      hostPlayerId: hostSeat == null ? null : _room.seats[hostSeat].playerId,
+      botDifficulty: _room.botDifficulty.name,
+      youPlayerId: seat == null ? null : _room.seats[seat].playerId,
+      youSeat: seat,
+      seats: [for (var i = 0; i < 4; i++) _seatView(i)],
+      teamWins: _room.teamWins,
+      matchNo: _room.matchNo,
+    );
+  }
+
+  void _broadcastRoom({String? reUid, String? re}) {
+    _outboxes.forEach((uid, out) {
+      out.send(RoomMsg(re: uid == reUid ? re : null, info: roomInfoFor(uid)));
+    });
+  }
+
+  /// The `state` message for [seat] (its own view only).
+  StateMsg stateFor(int seat, List<PublicEvent> events, {String? re}) {
+    final s = _room.match!.state;
+    final mySeat = _room.seats[seat];
+    final legal = _room.status == RoomStatus.playing &&
+            mySeat.control == SeatControl.human &&
+            s.turn == seat
+        ? Engine.legalActions(s, seat)
+        : const <Move>[];
+    return StateMsg(
+      re: re,
+      roomId: _room.roomId,
+      stateVersion: s.stateVersion,
+      view: Engine.viewFor(s, seat),
+      legal: legal,
+      turnSeat: s.turn,
+      turnDeadline: policy.turnDeadlineMs(),
+      pauseUntil: _gate?.untilMs,
+      serverNow: _now,
+      canSkip: _room.status == RoomStatus.playing && Engine.canSkip(s),
+      skip: policy.skipStatus(),
+      seats: [
+        for (var i = 0; i < 4; i++)
+          SeatStatus(
+            seat: i,
+            control: _room.seats[i].control.name,
+            connected: _room.seats[i].isBot || isConnected(i),
+            away: _room.seats[i].away,
+          )
+      ],
+      events: events.length > config.maxEventsPerState
+          ? events.sublist(events.length - config.maxEventsPerState)
+          : events,
+    );
+  }
+
+  void _broadcastState(List<PublicEvent> events) {
+    if (_room.match == null) return;
+    _outboxes.forEach((uid, out) {
+      final seat = _room.seatOf(uid);
+      if (seat != null) out.send(stateFor(seat, events));
+    });
+  }
+
+  void _sendState(int seat, Outbox out, {String? re}) {
+    if (_room.match != null) out.send(stateFor(seat, const [], re: re));
+  }
+
+  // --------------------------------------------------------------- attach
+
+  void _attach(String uid, Outbox out, String? re, {bool quiet = false}) {
+    final seat = _room.seatOf(uid);
+    if (seat == null) {
+      throw const ProtocolException(ErrorCode.roomNotFound, 'Room not found.');
+    }
+    final old = _outboxes[uid];
+    if (old != null && old.id != out.id) old.close(4002, 'replaced');
+    _outboxes[uid] = out;
+    if (!quiet) {
+      out.send(RoomMsg(re: re, info: roomInfoFor(uid)));
+      _sendState(seat, out);
+    }
+    if (old == null) {
+      // Connection dot changed for everyone else.
+      _outboxes.forEach((u, o) {
+        if (u != uid) o.send(RoomMsg(info: roomInfoFor(u)));
+      });
+      policy.onConnectionChanged(seat, true);
+      _scheduleBot();
+    }
+  }
+
+  // ----------------------------------------------------------------- lobby
+
+  void _requireLobby() {
+    if (_room.status != RoomStatus.lobby) {
+      throw const ProtocolException(
+          ErrorCode.roomInProgress, 'Only possible in the lobby.');
+    }
+  }
+
+  void _requireHost(String uid) {
+    if (uid != _room.hostUid) {
+      throw const ProtocolException(
+          ErrorCode.notHost, 'Only the host can do that.');
+    }
+  }
+
+  String _uniqueName(String name, {int? ignoreSeat}) {
+    final taken = {
+      for (var i = 0; i < 4; i++)
+        if (i != ignoreSeat && _room.seats[i].isHuman) _room.seats[i].name
+    };
+    if (!taken.contains(name)) return name;
+    for (var n = 2;; n++) {
+      final c = '$name ($n)';
+      if (!taken.contains(c)) return c;
+    }
+  }
+
+  Future<void> _join(String uid, String name, JoinRoom msg, Outbox out) async {
+    if (_room.bannedUids.contains(uid)) {
+      throw const ProtocolException(ErrorCode.roomNotFound, 'Room not found.');
+    }
+    if (_room.seatOf(uid) != null) {
+      _attach(uid, out, msg.rid); // already seated: a resume
+      return;
+    }
+    if (_room.status == RoomStatus.playing) {
+      throw const ProtocolException(
+          ErrorCode.roomInProgress, 'This room is already playing.');
+    }
+    int? seat;
+    if (msg.seat != null) {
+      if (!_room.seats[msg.seat!].isEmpty) {
+        throw const ProtocolException(
+            ErrorCode.seatTaken, 'That seat is taken.');
+      }
+      seat = msg.seat;
+    } else {
+      final host = _room.hostSeat;
+      final order = [
+        if (host != null) Seats.partner(host),
+        for (var i = 0; i < 4; i++) i,
+      ];
+      for (final i in order) {
+        if (_room.seats[i].isEmpty) {
+          seat = i;
+          break;
+        }
+      }
+    }
+    if (seat == null) {
+      throw const ProtocolException(ErrorCode.roomFull, 'The room is full.');
+    }
+    final next = _room
+        .withSeat(
+            seat,
+            Seat(
+              kind: SeatKind.human,
+              uid: uid,
+              name: _uniqueName(name),
+              playerId: 'p${_room.nextPlayerNo}',
+              joinedAtMs: _now,
+            ))
+        .copyWith(nextPlayerNo: _room.nextPlayerNo + 1);
+    if (!await _commitLobby(next)) return;
+    _outboxes[uid] = out;
+    _broadcastRoom(reUid: uid, re: msg.rid);
+    policy.onConnectionChanged(seat, true);
+  }
+
+  Future<void> _sit(int seat, Sit msg, Outbox out) async {
+    _requireLobby();
+    if (msg.seat == seat) {
+      out.send(RoomMsg(re: msg.rid, info: roomInfoFor(_room.seats[seat].uid)));
+      return;
+    }
+    if (!_room.seats[msg.seat].isEmpty) {
+      throw const ProtocolException(ErrorCode.seatTaken, 'That seat is taken.');
+    }
+    final me = _room.seats[seat];
+    final next = _room.withSeat(msg.seat, me).withSeat(seat, Seat.empty);
+    if (!await _commitLobby(next)) return;
+    _broadcastRoom(reUid: me.uid, re: msg.rid);
+  }
+
+  Future<void> _swap(String uid, Swap msg, Outbox out) async {
+    _requireLobby();
+    _requireHost(uid);
+    if (msg.a == msg.b) {
+      throw const ProtocolException(
+          ErrorCode.badRequest, 'Pick two different seats.');
+    }
+    final a = _room.seats[msg.a], b = _room.seats[msg.b];
+    final next = _room.withSeat(msg.a, b).withSeat(msg.b, a);
+    if (!await _commitLobby(next)) return;
+    _broadcastRoom(reUid: uid, re: msg.rid);
+  }
+
+  Future<void> _kick(String uid, Kick msg, Outbox out) async {
+    _requireLobby();
+    _requireHost(uid);
+    final seat = _room.seatOfPlayer(msg.playerId);
+    if (seat == null) {
+      throw const ProtocolException(ErrorCode.badRequest, 'No such player.');
+    }
+    final target = _room.seats[seat];
+    if (target.uid == uid) {
+      throw const ProtocolException(
+          ErrorCode.badRequest, 'You cannot remove yourself.');
+    }
+    var next = _room.withSeat(seat, Seat.empty);
+    if (target.isHuman) {
+      next = next.copyWith(bannedUids: [..._room.bannedUids, target.uid!]);
+    }
+    if (!await _commitLobby(next)) return;
+    if (target.isHuman) {
+      final o = _outboxes.remove(target.uid);
+      o?.send(const Kicked());
+    }
+    _broadcastRoom(reUid: uid, re: msg.rid);
+  }
+
+  Future<void> _setBots(String uid, SetBots msg, Outbox out) async {
+    _requireLobby();
+    _requireHost(uid);
+    final next = _room.copyWith(botDifficulty: msg.botDifficulty);
+    if (!await _commitLobby(next)) return;
+    _broadcastRoom(reUid: uid, re: msg.rid);
+  }
+
+  Future<void> _ready(int seat, Ready msg, Outbox out) async {
+    _requireLobby();
+    final next =
+        _room.withSeat(seat, _room.seats[seat].copyWith(ready: msg.ready));
+    if (!await _commitLobby(next)) return;
+    _broadcastRoom(reUid: _room.seats[seat].uid, re: msg.rid);
+  }
+
+  Future<void> _start(String uid, Start msg, Outbox out) async {
+    _requireLobby();
+    _requireHost(uid);
+    for (var i = 0; i < 4; i++) {
+      final s = _room.seats[i];
+      if (!s.isHuman || s.uid == uid) continue;
+      if (!s.ready || !isConnected(i)) {
+        throw const ProtocolException(
+            ErrorCode.notReady, 'Every player must be ready and connected.');
+      }
+    }
+    var playerNo = _room.nextPlayerNo;
+    final seats = <Seat>[
+      for (final s in _room.seats)
+        if (s.isEmpty)
+          Seat(
+            kind: SeatKind.bot,
+            name: 'Bot',
+            playerId: 'p${playerNo++}',
+            control: SeatControl.bot,
+            ready: true,
+          )
+        else if (s.isBot)
+          s
+        else
+          s.copyWith(
+              control: SeatControl.human,
+              away: false,
+              timeouts: 0,
+              pendingReclaim: false),
+    ];
+    final firstDealer = _room.match == null
+        ? ids.firstDealer()
+        : (_room.match!.firstDealer + 1) % 4;
+    final state =
+        Engine.newMatch(matchSeed: ids.matchSeed(), firstDealer: firstDealer);
+    final matchNo = _room.matchNo + 1;
+    final next = _room.copyWith(
+      status: RoomStatus.playing,
+      seats: seats,
+      nextPlayerNo: playerNo,
+      match: ActiveMatch(
+          state: state,
+          matchNo: matchNo,
+          startedAtMs: _now,
+          firstDealer: firstDealer),
+      matchNo: matchNo,
+      dedupe: const [[], [], [], []],
+    );
+    if (!await _commitLobby(next)) return;
+    _rejected.clear();
+    lastPrevState = null;
+    lastAction = null;
+    _lastEvents = const [];
+    _cancelGate();
+    _broadcastRoom(reUid: uid, re: msg.rid);
+    _broadcastState(const []);
+    _scheduleBot();
+  }
+
+  Room? _withMigratedHost(Room r) {
+    int? best;
+    bool bestConnected = false;
+    for (var i = 0; i < 4; i++) {
+      final s = r.seats[i];
+      if (!s.isMember || s.uid == r.hostUid) continue;
+      final c = _outboxes.containsKey(s.uid);
+      final better = best == null ||
+          (c && !bestConnected) ||
+          (c == bestConnected &&
+              (s.joinedAtMs ?? 0) < (r.seats[best].joinedAtMs ?? 0));
+      if (better) {
+        best = i;
+        bestConnected = c;
+      }
+    }
+    if (best == null) {
+      // Nobody else: keep the host if still seated, else no host possible.
+      return r.seatOf(r.hostUid) != null ? r : null;
+    }
+    return r.copyWith(hostUid: r.seats[best].uid);
+  }
+
+  Future<void> _leave(String uid, int seat, Leave msg, Outbox out) async {
+    var next = _room.status == RoomStatus.playing
+        ? _room.withSeat(
+            seat,
+            _room.seats[seat].copyWith(
+                control: SeatControl.bot,
+                leftMatch: true,
+                ready: false,
+                pendingReclaim: false))
+        : _room.withSeat(seat, Seat.empty);
+    if (next.memberUids.isEmpty) {
+      _outboxes.remove(uid);
+      out.send(Left(re: msg.rid));
+      await _close('empty');
+      return;
+    }
+    if (uid == _room.hostUid) {
+      final migrated = _withMigratedHostExcluding(next, uid);
+      next = migrated;
+    }
+    if (!await _commitLobby(next)) return;
+    _outboxes.remove(uid);
+    out.send(Left(re: msg.rid));
+    _broadcastRoom();
+    if (_room.status == RoomStatus.playing) {
+      _broadcastState(const []);
+      _checkGate();
+      _scheduleBot();
+    }
+  }
+
+  Room _withMigratedHostExcluding(Room r, String leaver) {
+    // The leaver is no longer a member, so pick among the rest.
+    final m = _withMigratedHost(r.copyWith(hostUid: leaver));
+    return m ?? r;
+  }
+
+  // ------------------------------------------------------------- the match
+
+  Future<void> _reclaim(int seat, ReclaimSeat msg, Outbox out) async {
+    if (_room.status != RoomStatus.playing) {
+      throw const ProtocolException(
+          ErrorCode.matchOver, 'No match in progress.');
+    }
+    final s = _room.seats[seat];
+    if (s.control == SeatControl.human) {
+      out.send(RoomMsg(re: msg.rid, info: roomInfoFor(s.uid)));
+      return;
+    }
+    final atBoundary = _room.match!.state.currentTrick.isEmpty;
+    final next = _room.withSeat(
+        seat,
+        atBoundary
+            ? s.copyWith(
+                control: SeatControl.human,
+                pendingReclaim: false,
+                away: false,
+                timeouts: 0)
+            : s.copyWith(pendingReclaim: true));
+    if (!await _commitLobby(next)) return;
+    _broadcastRoom(reUid: s.uid, re: msg.rid);
+    if (atBoundary) _broadcastState(const []);
+    _scheduleBot();
+  }
+
+  void _handAck(int seat, int handNumber) {
+    final g = _gate;
+    if (g == null || g.handNumber != handNumber) return;
+    g.acked.add(seat);
+    _checkGate();
+  }
+
+  void _checkGate() {
+    final g = _gate;
+    if (g == null) return;
+    for (var i = 0; i < 4; i++) {
+      if (isConnected(i) && !g.acked.contains(i)) return;
+    }
+    _endGate();
+  }
+
+  void _startGate(int handNumber) {
+    _cancelGate();
+    final g = _HandGate(handNumber, _now + config.handPause.inMilliseconds);
+    g.timer = clock.timer(config.handPause, () {
+      _run(() async {
+        if (identical(_gate, g)) _endGate();
+      });
+    });
+    _gate = g;
+  }
+
+  void _cancelGate() {
+    _gate?.timer?.cancel();
+    _gate = null;
+  }
+
+  void _endGate() {
+    if (_gate == null) return;
+    _cancelGate();
+    _broadcastState(const []); // pauseUntil cleared
+    policy.onHandPauseEnded();
+    _scheduleBot();
+  }
+
+  ErrorCode _rejectCode(RejectCode c) => switch (c) {
+        RejectCode.wrongVersion => ErrorCode.staleVersion,
+        RejectCode.notYourTurn => ErrorCode.notYourTurn,
+        RejectCode.illegalMove => ErrorCode.illegalMove,
+        RejectCode.matchOver => ErrorCode.matchOver,
+      };
+
+  void _cacheRejected(String key, ActionResult r) {
+    _rejected.remove(key);
+    _rejected[key] = r;
+    while (_rejected.length > config.rejectedCacheSize) {
+      _rejected.remove(_rejected.keys.first);
+    }
+  }
+
+  /// The one path for every game action (human, bot, timeout).
+  Future<void> _action({
+    required int seat,
+    required String actionId,
+    required int expectedVersion,
+    required Move move,
+    required ActionSource source,
+    Outbox? replyTo,
+    String? re,
+  }) async {
+    final human = source == ActionSource.human;
+    final m = _room.match;
+    int curVersion() => _room.match?.state.stateVersion ?? 0;
+    void reply(ActionResult r) {
+      replyTo?.send(r);
+      _sendStateTo(seat, replyTo, re: null);
+    }
+
+    if (_room.status != RoomStatus.playing || m == null) {
+      if (human) {
+        reply(ActionResult(
+            re: re,
+            actionId: actionId,
+            accepted: false,
+            code: ErrorCode.matchOver,
+            stateVersion: curVersion()));
+      }
+      return;
+    }
+    final seatInfo = _room.seats[seat];
+    final key = '$seat:$actionId';
+    if (human) {
+      // 1. Dedupe first: an identical retry gets the original outcome.
+      for (final e in _room.dedupe[seat]) {
+        if (e.actionId == actionId) {
+          reply(ActionResult(
+              re: re,
+              actionId: actionId,
+              accepted: true,
+              duplicate: true,
+              stateVersion: curVersion()));
+          return;
+        }
+      }
+      final cached = _rejected[key];
+      if (cached != null) {
+        reply(cached.asDuplicate(re: re, stateVersion: curVersion()));
+        return;
+      }
+      if (seatInfo.control != SeatControl.human) {
+        reply(ActionResult(
+            re: re,
+            actionId: actionId,
+            accepted: false,
+            code: ErrorCode.seatBotControlled,
+            stateVersion: curVersion()));
+        return;
+      }
+    } else if (source == ActionSource.bot) {
+      if (seatInfo.control != SeatControl.bot) return;
+    } else {
+      if (seatInfo.control != SeatControl.human) return;
+    }
+
+    final action = GameAction(
+        seat: seat,
+        move: move,
+        actionId: actionId,
+        expectedVersion: expectedVersion);
+    final prevState = m.state;
+    final result = Engine.apply(prevState, action);
+    if (result is Rejected) {
+      if (human) {
+        final r = ActionResult(
+            actionId: actionId,
+            accepted: false,
+            code: _rejectCode(result.code),
+            stateVersion: curVersion());
+        _cacheRejected(key, r);
+        reply(ActionResult(
+            re: re,
+            actionId: r.actionId,
+            accepted: false,
+            code: r.code,
+            stateVersion: r.stateVersion));
+      } else {
+        _log('room $roomId: dropped ${source.name} action: $result');
+      }
+      return;
+    }
+    final nextState = (result as Accepted).state;
+
+    // Build the next room: state + dedupe + seat bookkeeping, atomically.
+    final seats = List<Seat>.of(_room.seats);
+    final dedupe = [for (final d in _room.dedupe) List<DedupeEntry>.of(d)];
+    if (human) {
+      dedupe[seat].add(DedupeEntry(actionId, nextState.stateVersion));
+      while (dedupe[seat].length > config.dedupePerSeat) {
+        dedupe[seat].removeAt(0);
+      }
+      seats[seat] = seats[seat].copyWith(away: false, timeouts: 0);
+    } else if (source == ActionSource.timeout) {
+      seats[seat] = seats[seat].copyWith(timeouts: seats[seat].timeouts + 1);
+    }
+    // Pending reclaims take effect at a trick boundary.
+    if (nextState.currentTrick.isEmpty) {
+      for (var i = 0; i < 4; i++) {
+        if (seats[i].pendingReclaim) {
+          seats[i] = seats[i].copyWith(
+              control: SeatControl.human,
+              pendingReclaim: false,
+              away: false,
+              timeouts: 0);
+        }
+      }
+    }
+    var next = _room.copyWith(
+      match: m.withState(nextState),
+      seats: seats,
+      dedupe: dedupe,
+    );
+    final matchOver = nextState.phase == Phase.matchEnd;
+    if (matchOver) {
+      next = _postMatch(next, nextState.winnerTeam!);
+    }
+
+    final prevRoom = _room;
+    final outcome = await _commit(next,
+        action: CommittedAction(
+          roomId: roomId,
+          revision: 0, // filled in by _commit
+          matchNo: m.matchNo,
+          stateVersion: nextState.stateVersion,
+          seat: seat,
+          actionId: actionId,
+          source: source.name,
+          move: move.toJson(),
+          atMs: 0,
+        ));
+    if (outcome == _CommitOutcome.conflict) return;
+    if (outcome == _CommitOutcome.unavailable) {
+      if (human) {
+        replyTo?.send(ActionResult(
+            re: re,
+            actionId: actionId,
+            accepted: false,
+            code: ErrorCode.storageUnavailable,
+            stateVersion: curVersion(),
+            retryable: true));
+      } else {
+        _scheduleBot();
+      }
+      return;
+    }
+
+    final events = publicEvents(prevState, action, nextState);
+    lastPrevState = prevState;
+    lastAction = action;
+    _lastEvents = events;
+    if (human) {
+      replyTo?.send(ActionResult(
+          re: re,
+          actionId: actionId,
+          accepted: true,
+          stateVersion: nextState.stateVersion));
+      _gate?.acked.add(seat);
+    }
+    if (matchOver) {
+      _cancelGate();
+    } else if (events.any((e) => e.kind == EventKind.handEnded)) {
+      _startGate(prevState.handNumber);
+    }
+    _broadcastState(events);
+    final seatsChanged = !_sameControl(prevRoom.seats, _room.seats);
+    if (matchOver || seatsChanged) _broadcastRoom();
+    listener?.onRoomChanged(this);
+    policy.onCommitted(CommitInfo(
+        prev: prevRoom,
+        next: _room,
+        action: action,
+        source: source,
+        events: events));
+    _scheduleBot();
+  }
+
+  void _sendStateTo(int seat, Outbox? out, {String? re}) {
+    if (out != null) _sendState(seat, out, re: re);
+  }
+
+  bool _sameControl(List<Seat> a, List<Seat> b) {
+    for (var i = 0; i < 4; i++) {
+      if (a[i].control != b[i].control || a[i].away != b[i].away) return false;
+    }
+    return true;
+  }
+
+  /// Match over: back to the (post-match) lobby with the same seats.
+  Room _postMatch(Room r, int winnerTeam) {
+    final wins = List<int>.of(r.teamWins);
+    wins[winnerTeam]++;
+    return r.copyWith(
+      status: RoomStatus.lobby,
+      teamWins: wins,
+      seats: [
+        for (final s in r.seats)
+          if (s.isHuman && s.leftMatch)
+            Seat.empty
+          else if (s.isHuman)
+            s.copyWith(
+                ready: false,
+                control: SeatControl.human,
+                away: false,
+                timeouts: 0,
+                pendingReclaim: false)
+          else
+            s
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------------ bots
+
+  bool get _botMayMove {
+    if (_gone || _gate != null) return false;
+    if (_room.status != RoomStatus.playing) return false;
+    final s = _room.match?.state;
+    if (s == null || s.phase == Phase.matchEnd || s.turn == null) return false;
+    if (_room.seats[s.turn!].control != SeatControl.bot) return false;
+    return anyHumanConnected;
+  }
+
+  void _scheduleBot() {
+    _botTimer?.cancel();
+    _botTimer = null;
+    if (!_botMayMove) return;
+    final s = _room.match!.state;
+    final seat = s.turn!;
+    final version = s.stateVersion;
+    var ms = config.botDelay.inMilliseconds +
+        ids.jitterMs(config.botJitter.inMilliseconds);
+    if (_lastEvents
+        .any((e) => e.v == version && e.kind == EventKind.trickWon)) {
+      ms += config.trickHold.inMilliseconds;
+    }
+    if (_lastEvents
+        .any((e) => e.v == version && e.kind == EventKind.trumpRevealed)) {
+      ms += config.revealPause.inMilliseconds;
+    }
+    _botTimer = clock.timer(Duration(milliseconds: ms), () {
+      _botTimer = null;
+      _runBot(seat, version);
+    });
+  }
+
+  void _runBot(int seat, int version) {
+    if (!_botMayMove) return;
+    final s = _room.match!.state;
+    if (s.stateVersion != version || s.turn != seat) return;
+    final job = BotJob(
+        roomId: roomId, state: s, seat: seat, difficulty: _room.botDifficulty);
+    late final Future<void> f;
+    f = () async {
+      try {
+        final move = await bots.decide(job);
+        await _run(() => _action(
+              seat: seat,
+              actionId: 'bot-$version',
+              expectedVersion: version,
+              move: move,
+              source: ActionSource.bot,
+            ));
+      } catch (e, st) {
+        _log('room $roomId: bot failed: $e\n$st');
+      } finally {
+        if (identical(_botInFlight, f)) _botInFlight = null;
+      }
+    }();
+    _botInFlight = f;
+  }
+}

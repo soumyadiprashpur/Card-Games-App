@@ -1,0 +1,15 @@
+name: cardgame_server
+description: Authoritative game server for online private rooms of the card game 29.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  engine_29:
+    path: ../packages/engine_29
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
