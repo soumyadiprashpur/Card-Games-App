@@ -625,18 +625,30 @@ const _chipTurnDelay = Duration(milliseconds: 225);
 class _TrumpChipState extends State<TrumpChip> {
   Timer? _turn;
 
+  /// The viewer's knowledge just before the reveal, shown until the flip's
+  /// midpoint. A non-bidder therefore keeps "Trump: hidden" (never the
+  /// bidder's private "only you" chip) and then sees the public chip.
+  SeatView? _before;
+
   @override
   void didUpdateWidget(TrumpChip old) {
     super.didUpdateWidget(old);
     final o = old.view, n = widget.view;
     if (!o.trumpRevealed && n.trumpRevealed && o.handNumber == n.handNumber) {
       _turn?.cancel();
+      _before = o;
       _turn = Timer(_chipTurnDelay, () {
-        if (mounted) setState(() => _turn = null);
+        if (mounted) {
+          setState(() {
+            _turn = null;
+            _before = null;
+          });
+        }
       });
     } else if (n.handNumber != o.handNumber || !n.trumpRevealed) {
       _turn?.cancel();
       _turn = null;
+      _before = null;
     }
   }
 
@@ -648,9 +660,9 @@ class _TrumpChipState extends State<TrumpChip> {
 
   @override
   Widget build(BuildContext context) {
-    final v = widget.view;
-    // Still private for a moment while the slot's card turns.
-    final revealed = v.trumpRevealed && _turn == null;
+    // While the slot's card turns, show what the viewer knew before.
+    final v = (_turn == null ? null : _before) ?? widget.view;
+    final revealed = v.trumpRevealed;
     if (v.bidder == null || v.phase == Phase.auction) {
       return const SizedBox.shrink();
     }
@@ -736,7 +748,12 @@ class RevealBanner extends StatefulWidget {
     required this.view,
     required this.human,
     this.alignment = Alignment.topCenter,
+    this.compact = false,
   });
+
+  /// A short screen: shorter text on one line, so the banner stays over the
+  /// score bar instead of covering seats and the side rail.
+  final bool compact;
   final SeatView view;
   final int human;
   final Alignment alignment;
@@ -763,7 +780,7 @@ class _RevealBannerState extends State<RevealBanner>
     super.didUpdateWidget(old);
     final o = old.view, n = widget.view;
     if (!o.trumpRevealed && n.trumpRevealed && o.handNumber == n.handNumber) {
-      _text = revealBannerText(n, widget.human);
+      _text = revealBannerText(n, widget.human, short: widget.compact);
       _ctrl.forward(from: 0);
     } else if (n.handNumber != o.handNumber && _text != null) {
       _ctrl.stop();
@@ -796,8 +813,10 @@ class _RevealBannerState extends State<RevealBanner>
           child: Container(
             key: const ValueKey('reveal-banner'),
             margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            constraints: const BoxConstraints(maxWidth: 380),
+            padding: widget.compact
+                ? const EdgeInsets.symmetric(horizontal: 14, vertical: 6)
+                : const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            constraints: BoxConstraints(maxWidth: widget.compact ? 560 : 380),
             decoration: BoxDecoration(
               color: Royal.gold,
               borderRadius: BorderRadius.circular(16),
@@ -819,10 +838,10 @@ class _RevealBannerState extends State<RevealBanner>
                   child: SuitText(
                     text,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: Royal.velvetDark,
                       fontWeight: FontWeight.w900,
-                      fontSize: 17,
+                      fontSize: widget.compact ? 15 : 17,
                     ),
                   ),
                 ),

@@ -139,9 +139,12 @@ class _TrickAreaState extends State<TrickArea>
                 ),
               ),
             if (elapsed < 0 && won != null)
-              Align(
-                alignment: Alignment.center,
-                child: _WonLabel(text: won(t)),
+              // One line even over a small trick (it may spill past it).
+              Center(
+                child: OverflowBox(
+                  maxWidth: double.infinity,
+                  child: _WonLabel(text: won(t)),
+                ),
               ),
           ],
         );
@@ -164,6 +167,8 @@ class _WonLabel extends StatelessWidget {
     ),
     child: Text(
       text,
+      maxLines: 1,
+      softWrap: false,
       style: const TextStyle(
         color: Royal.gold,
         fontWeight: FontWeight.w800,

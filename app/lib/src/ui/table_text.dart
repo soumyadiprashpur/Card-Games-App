@@ -93,17 +93,22 @@ String contractText(SeatView v, int human) {
 }
 
 /// The centred banner shown when trump is revealed.
-String revealBannerText(SeatView v, int human) {
+/// [short]: a one-line version for short screens.
+String revealBannerText(SeatView v, int human, {bool short = false}) {
   final who = seatName(v.revealedBy ?? v.bidder!, human);
   if (v.trumpChoice == TrumpChoice.joker) {
-    return '$who revealed: JOKER · no trump';
+    return short
+        ? '$who revealed: no trump'
+        : '$who revealed: JOKER · no trump';
   }
   final s = v.trumpSuit;
   if (s == null) return '$who revealed trump';
   final card = v.revealedTrumpCard;
   if (v.revealForced && card != null) {
-    return '$who played the 7th card: ${cardText(card)} · '
-        '${suitName(s)} is trump';
+    return short
+        ? '7th card ${cardText(card)}: ${suitName(s)} is trump'
+        : '$who played the 7th card: ${cardText(card)} · '
+              '${suitName(s)} is trump';
   }
   return '$who revealed trump: ${suitLabel(s)}';
 }

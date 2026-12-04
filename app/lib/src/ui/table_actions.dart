@@ -11,7 +11,13 @@ import 'trump_slot.dart';
 
 /// What the human should do now, naming the suit where it matters.
 /// ("YOUR TURN" is shown above it, so it doesn't repeat that.)
-String turnPrompt(TableCtx ctx, {bool compact = false}) {
+/// [doubleHere]: the double buttons are right below this prompt (not on
+/// the felt), so it asks the question itself.
+String turnPrompt(
+  TableCtx ctx, {
+  bool compact = false,
+  bool doubleHere = false,
+}) {
   final v = ctx.view;
   switch (v.phase) {
     case Phase.auction:
@@ -23,7 +29,7 @@ String turnPrompt(TableCtx ctx, {bool compact = false}) {
       return 'Choose trump above: only you will know it';
     case Phase.doubleOpp:
     case Phase.doubleBidTeam:
-      if (!compact) return 'Decide on the table above';
+      if (!compact && !doubleHere) return 'Decide on the table above';
       // Landscape asks in the side rail, with the buttons below.
       return v.phase == Phase.doubleBidTeam
           ? '${ctx.name(v.doubledBy!)} doubled your bid. Redouble?'
@@ -52,7 +58,7 @@ String turnPrompt(TableCtx ctx, {bool compact = false}) {
   if (v.currentTrick.isEmpty) return 'Your lead: play any card$pair';
   final led = v.currentTrick.first.card.suit;
   if (ctx.canCallReveal) {
-    if (compact) return 'No ${suitName(led)}: discard, or reveal trump';
+    if (compact) return 'No ${suitName(led)}: discard or reveal';
     return "You can't follow ${suitName(led)}: play any card, or reveal trump";
   }
   if (v.myHand.any((c) => c.suit == led)) {
@@ -79,14 +85,28 @@ String waitingText(TableCtx ctx) {
 
 /// "YOUR TURN" plus the prompt, or "West is playing…".
 class StatusLine extends StatelessWidget {
-  const StatusLine({super.key, required this.ctx, this.compact = false});
+  const StatusLine({
+    super.key,
+    required this.ctx,
+    this.compact = false,
+    this.tight = false,
+    this.doubleHere = false,
+  });
   final TableCtx ctx;
   final bool compact;
+
+  /// See [turnPrompt].
+  final bool doubleHere;
+
+  /// A short landscape rail: at most two single lines ("YOUR TURN · 3/8",
+  /// then a one-line hint), so nothing is squeezed or cut.
+  final bool tight;
 
   @override
   Widget build(BuildContext context) {
     final v = ctx.view;
     if (v.phase == Phase.matchEnd) return const SizedBox.shrink();
+    if (tight) return _tight(ctx);
     final align = compact ? TextAlign.start : TextAlign.center;
     final cross = compact
         ? CrossAxisAlignment.start
@@ -159,7 +179,7 @@ class StatusLine extends StatelessWidget {
           if (compact) ?trickCount,
           _YourTurnLabel(compact: compact),
           Text(
-            turnPrompt(ctx, compact: compact),
+            turnPrompt(ctx, compact: compact, doubleHere: doubleHere),
             textAlign: align,
             maxLines: compact ? 5 : 2,
             overflow: TextOverflow.ellipsis,
@@ -181,6 +201,54 @@ class StatusLine extends StatelessWidget {
       ],
     );
   }
+}
+
+Widget _tight(TableCtx ctx) {
+  final v = ctx.view;
+  final waiting = ctx.collecting ? 'Collecting trick…' : waitingText(ctx);
+  final doubling = v.phase == Phase.doubleOpp || v.phase == Phase.doubleBidTeam;
+  // Doubling buttons say what they do, and the header names the bid.
+  final hint = ctx.myTurn && !doubling ? turnPrompt(ctx, compact: true) : '';
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Flexible(
+            child: ctx.myTurn
+                ? const _YourTurnLabel(compact: true)
+                : Text(
+                    waiting,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+          ),
+          if (v.phase == Phase.play) ...[
+            const SizedBox(width: 8),
+            Text(
+              '${ctx.trickNumber}/8',
+              maxLines: 1,
+              style: const TextStyle(color: Royal.textMuted, fontSize: 13),
+            ),
+          ],
+        ],
+      ),
+      if (hint.isNotEmpty)
+        Text(
+          hint.split('\n').first,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
+            height: 1.2,
+          ),
+        ),
+    ],
+  );
 }
 
 class _YourTurnLabel extends StatelessWidget {
@@ -231,6 +299,7 @@ Widget _lastTrickButton(
   TableCtx ctx, {
   bool compact = false,
   bool iconOnly = false,
+  double height = 48,
 }) {
   final open = ctx.view.completedTricks.isEmpty
       ? null
@@ -252,6 +321,8 @@ Widget _lastTrickButton(
   if (compact) {
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
+        minimumSize: Size(48, height),
+        tapTargetSize: height < 48 ? MaterialTapTargetSize.shrinkWrap : null,
         padding: const EdgeInsets.symmetric(horizontal: 4),
       ),
       onPressed: open,
@@ -268,7 +339,12 @@ Widget _lastTrickButton(
   );
 }
 
-Widget _skipButton(TableCtx ctx, WidgetRef ref, {bool compact = false}) {
+Widget _skipButton(
+  TableCtx ctx,
+  WidgetRef ref, {
+  bool compact = false,
+  double height = 48,
+}) {
   final ctrl = ref.read(gameProvider.notifier);
   final can = ctrl.canSkip;
   final skip = can && !ctx.busy ? () => ctrl.skipToHandEnd() : null;
@@ -278,6 +354,10 @@ Widget _skipButton(TableCtx ctx, WidgetRef ref, {bool compact = false}) {
     child: compact
         ? FilledButton(
             style: FilledButton.styleFrom(
+              minimumSize: Size(48, height),
+              tapTargetSize: height < 48
+                  ? MaterialTapTargetSize.shrinkWrap
+                  : null,
               padding: const EdgeInsets.symmetric(horizontal: 4),
             ),
             onPressed: skip,
@@ -367,8 +447,11 @@ class PlayButtons extends ConsumerWidget {
 
 /// Landscape: the contextual action full width, then both fixed buttons.
 class PlayButtonColumn extends ConsumerWidget {
-  const PlayButtonColumn({super.key, required this.ctx});
+  const PlayButtonColumn({super.key, required this.ctx, this.tight = false});
   final TableCtx ctx;
+
+  /// A short rail: Last trick and Skip are 44 tall (Reveal stays 48).
+  final bool tight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -382,10 +465,23 @@ class PlayButtonColumn extends ConsumerWidget {
           children: [
             Expanded(
               flex: 3,
-              child: _lastTrickButton(context, ctx, compact: true),
+              child: _lastTrickButton(
+                context,
+                ctx,
+                compact: true,
+                height: tight ? 44 : 48,
+              ),
             ),
             const SizedBox(width: 6),
-            Expanded(flex: 2, child: _skipButton(ctx, ref, compact: true)),
+            Expanded(
+              flex: 2,
+              child: _skipButton(
+                ctx,
+                ref,
+                compact: true,
+                height: tight ? 44 : 48,
+              ),
+            ),
           ],
         ),
       ],

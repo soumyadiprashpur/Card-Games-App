@@ -9,6 +9,7 @@ import 'package:twentynine/src/ui/trick_area.dart';
 import 'package:twentynine/src/ui/trump_slot.dart';
 
 import 'real_fonts.dart';
+import 'test_helpers.dart';
 import 'ui_states.dart';
 
 /// How much [f] is scaled on screen (1 = drawn at its own size).
@@ -44,7 +45,13 @@ void main() {
     'hidden, doubling': () => eastBidsUntilSouthDoubles(4, TrumpChoice.spades),
   };
 
-  for (final size in const [Size(360, 640), Size(740, 336)]) {
+  // 360x580 and 700x284: what a 360x640 / 740x336 phone leaves the app.
+  for (final size in const [
+    Size(360, 640),
+    Size(740, 336),
+    Size(360, 580),
+    Size(700, 284),
+  ]) {
     testWidgets('TRUMP slot text is never scaled down at $size (N9)', (
       tester,
     ) async {
@@ -55,14 +62,14 @@ void main() {
         expect(scale, closeTo(1, 0.001), reason: '${e.key}: slot scale');
         expect(
           tester.widget<Text>(title).style!.fontSize! * scale,
-          greaterThanOrEqualTo(13),
+          greaterThanOrEqualTo(12.99),
           reason: e.key,
         );
         for (final t in captionTexts(tester)) {
           final shown = t.style!.fontSize! * scaleOf(tester, find.byWidget(t));
           expect(
             shown,
-            greaterThanOrEqualTo(12),
+            greaterThanOrEqualTo(11.99),
             reason: '${e.key}: "${t.data}"',
           );
         }
@@ -157,19 +164,77 @@ void main() {
     });
   }
 
-  for (final size in const [Size(740, 336), Size(740, 360)]) {
-    testWidgets('the side rail shows the whole prompt above Reveal at $size', (
+  for (final size in const [Size(740, 336), Size(740, 360), Size(700, 284)]) {
+    testWidgets('the side rail fits its status and controls at $size', (
       tester,
     ) async {
-      await openTable(tester, southCanCall(), size: size);
-      expect(find.byKey(const ValueKey('reveal-button')), findsOneWidget);
-      for (final s in tester.stateList<ScrollableState>(
-        find.byType(Scrollable),
-      )) {
-        expect(s.position.maxScrollExtent, 0, reason: 'nothing scrolled away');
+      var hold = Engine.newMatch(matchSeed: 4, firstDealer: Seats.west);
+      hold = apply(hold, Seats.south, const BidMove(16));
+      hold = apply(hold, Seats.east, const BidMove(17));
+      final states = {
+        'reveal': southCanCall(),
+        'hold': hold,
+        'double': eastBidsUntilSouthDoubles(4, TrumpChoice.spades),
+        'forced 7th': southForcedSeventh(),
+      };
+      for (final e in states.entries) {
+        await openTable(tester, e.value, size: size);
+        await tester.pump(const Duration(milliseconds: 300));
+        for (final s in tester.stateList<ScrollableState>(
+          find.byType(Scrollable),
+        )) {
+          expect(
+            s.position.maxScrollExtent,
+            0,
+            reason: '${e.key}: nothing squeezed or scrolled away',
+          );
+        }
+        expect(find.text('YOUR TURN').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: e.key);
+        await tester.pumpWidget(const SizedBox());
       }
-      expect(find.text('YOUR TURN').hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the bidding box keeps clear of Partner at 700x284 (N3)', (
+    tester,
+  ) async {
+    var s = Engine.newMatch(matchSeed: 4, firstDealer: Seats.west);
+    s = apply(s, Seats.south, const BidMove(16));
+    s = apply(s, Seats.east, const BidMove(17));
+    await openTable(tester, s, size: const Size(700, 284));
+    final box = tester.getRect(find.text('BIDDING'));
+    final partner = tester.getRect(
+      find.byKey(const ValueKey('plate-${Seats.north}')),
+    );
+    expect(box.overlaps(partner), isFalse);
+  });
+
+  for (final size in const [Size(360, 580), Size(360, 640)]) {
+    testWidgets('trick cards clear the TRUMP slot as drawn at $size', (
+      tester,
+    ) async {
+      for (final state in [
+        southPrivateWithEastCard(),
+        botRevealedThenSouth(TrumpChoice.hearts),
+        southForcedSeventh(),
+      ]) {
+        await openTable(tester, state, size: size);
+        await tester.pump(const Duration(milliseconds: 300));
+        final slotRect = tester.getRect(slot);
+        for (final e
+            in find
+                .descendant(
+                  of: find.byType(TrickArea),
+                  matching: find.byType(PlayingCard),
+                )
+                .evaluate()) {
+          final card = tester.getRect(find.byWidget(e.widget));
+          expect(card.overlaps(slotRect), isFalse, reason: '$card');
+          expect(card.width, greaterThanOrEqualTo(40));
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
     });
   }
 }

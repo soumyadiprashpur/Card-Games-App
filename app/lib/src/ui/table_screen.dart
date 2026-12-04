@@ -128,6 +128,7 @@ class _TableScreenState extends ConsumerState<TableScreen> {
                 // Over the score bar, so it never hides trick cards or
                 // seats (the trump chip there says the same thing).
                 alignment: Alignment.topCenter,
+                compact: landscape ? box.maxHeight < 400 : box.maxHeight < 640,
               ),
             ],
           );
@@ -230,13 +231,20 @@ class _PortraitTable extends StatelessWidget {
     final v = ctx.view;
     // Short screens get smaller hand cards so the felt keeps room (U12).
     final maxCard = height < 700 ? 60.0 : (height < 780 ? 76.0 : 90.0);
+    // A short portrait felt has no room for the double prompt between the
+    // seats and the TRUMP slot: ask in the bottom panel instead.
+    final doubleInPanel = height < 700 && _doubling(ctx);
     return Column(
       children: [
         TableHeader(ctx: ctx),
         Expanded(
           child: ctx.choosingTrump
               ? _PickerPane(ctx: ctx, landscape: false, pickerKey: pickerKey)
-              : _Felt(ctx: ctx, landscape: false),
+              : _Felt(
+                  ctx: ctx,
+                  landscape: false,
+                  doubleElsewhere: doubleInPanel,
+                ),
         ),
         Container(
           width: double.infinity,
@@ -245,7 +253,12 @@ class _PortraitTable extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              StatusLine(ctx: ctx),
+              StatusLine(ctx: ctx, doubleHere: doubleInPanel),
+              if (doubleInPanel) ...[
+                const SizedBox(height: 6),
+                DoublePrompt(ctx: ctx, compact: true, inRow: true),
+                const SizedBox(height: 2),
+              ],
               if (v.phase == Phase.play) ...[
                 const SizedBox(height: 4),
                 PlayButtons(ctx: ctx),
@@ -256,7 +269,12 @@ class _PortraitTable extends StatelessWidget {
                 const SizedBox(height: 6),
                 BidControls(key: ValueKey(v.stateVersion), ctx: ctx),
               ],
-              HandView(ctx: ctx, maxCardWidth: maxCard),
+              // A very short screen (a small phone after its system bars)
+              // fans the hand in one overlapping row, so the felt keeps
+              // room for a readable trick beside the TRUMP slot.
+              height < 620
+                  ? HandView(ctx: ctx, landscape: true, landscapeCardWidth: 64)
+                  : HandView(ctx: ctx, maxCardWidth: maxCard),
             ],
           ),
         ),
@@ -279,6 +297,9 @@ class _LandscapeTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final v = ctx.view;
     final cardW = (height * 0.17).clamp(44.0, 70.0);
+    // A short phone (740x336 minus its system bars): the rail keeps its
+    // status to two single lines.
+    final tight = height < 320;
     return Column(
       children: [
         TableScoreBar(ctx: ctx),
@@ -293,7 +314,7 @@ class _LandscapeTable extends StatelessWidget {
                         landscape: true,
                         pickerKey: pickerKey,
                       )
-                    : _Felt(ctx: ctx, landscape: true),
+                    : _Felt(ctx: ctx, landscape: true, doubleElsewhere: true),
               ),
               if (!ctx.choosingTrump)
                 Container(
@@ -313,11 +334,15 @@ class _LandscapeTable extends StatelessWidget {
                           children: [
                             Expanded(
                               child: SingleChildScrollView(
-                                child: StatusLine(ctx: ctx, compact: true),
+                                child: StatusLine(
+                                  ctx: ctx,
+                                  compact: true,
+                                  tight: tight,
+                                ),
                               ),
                             ),
                             const SizedBox(height: 2),
-                            PlayButtonColumn(ctx: ctx),
+                            PlayButtonColumn(ctx: ctx, tight: tight),
                           ],
                         )
                       // The controls stay pinned and fully visible; only
@@ -327,11 +352,15 @@ class _LandscapeTable extends StatelessWidget {
                           children: [
                             Flexible(
                               child: SingleChildScrollView(
-                                child: StatusLine(ctx: ctx, compact: true),
+                                child: StatusLine(
+                                  ctx: ctx,
+                                  compact: true,
+                                  tight: tight,
+                                ),
                               ),
                             ),
                             if (v.phase == Phase.auction && ctx.myTurn) ...[
-                              const SizedBox(height: 8),
+                              SizedBox(height: tight ? 4 : 8),
                               BidControls(
                                 key: ValueKey(v.stateVersion),
                                 ctx: ctx,
@@ -374,7 +403,10 @@ class _PickerPane extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-    child: Center(
+    // Near the top, so no big empty band opens above the title (spare room
+    // goes below, next to the hand).
+    child: Align(
+      alignment: const Alignment(0, -0.7),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: TrumpPicker(
@@ -397,7 +429,14 @@ class _PickerPane extends ConsumerWidget {
 /// the trick (or the auction box) in the middle. [FeltLayout] places them
 /// from their measured sizes so nothing overlaps.
 class _Felt extends StatelessWidget {
-  const _Felt({required this.ctx, required this.landscape});
+  const _Felt({
+    required this.ctx,
+    required this.landscape,
+    this.doubleElsewhere = false,
+  });
+
+  /// The double prompt is asked in a side rail or the bottom panel.
+  final bool doubleElsewhere;
   final TableCtx ctx;
   final bool landscape;
 
@@ -450,7 +489,7 @@ class _Felt extends StatelessWidget {
                 );
               case Phase.doubleOpp:
               case Phase.doubleBidTeam:
-                center = landscape && ctx.myTurn
+                center = doubleElsewhere && ctx.myTurn
                     ? const SizedBox.shrink() // asked in the side rail
                     : SingleChildScrollView(
                         child: ctx.myTurn
@@ -476,11 +515,17 @@ class _Felt extends StatelessWidget {
                 ctx: ctx,
                 compact: true,
               ),
-              left: SeatPlate(seat: (h + 3) % 4, ctx: ctx, compact: landscape),
+              // On a short felt the side plates put the avatar beside the
+              // name, so they are low enough to leave the TRUMP slot room.
+              left: SeatPlate(
+                seat: (h + 3) % 4,
+                ctx: ctx,
+                compact: landscape || box.maxHeight < 260,
+              ),
               right: SeatPlate(
                 seat: Seats.next(h),
                 ctx: ctx,
-                compact: landscape,
+                compact: landscape || box.maxHeight < 260,
               ),
               piles: play
                   ? Flex(

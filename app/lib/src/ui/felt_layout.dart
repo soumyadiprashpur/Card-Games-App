@@ -169,28 +169,33 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
       // Side plates beside the partner; the centre box below them.
       positionChild(_Id.left, Offset.zero);
       positionChild(_Id.right, Offset(w - right.width, 0));
-      final top =
-          math.max(partner.height, math.max(left.height, right.height)) + gap;
       final bottom = hasChild(_Id.slot) ? slotTop - gap : h;
-      // The box keeps its full size (its text never shrinks): it sits
-      // between the plates and the slot if it fits there, else it may
-      // cover the slot, and on a very short felt the plates too.
+      // The box keeps its full size (its text never shrinks).
       final c = layoutChild(_Id.center, BoxConstraints.loose(size));
-      final Rect region;
+      final x = (w - c.width) / 2;
+      // Only the plates above the box count (side plates sit at the edges).
+      final top =
+          math.max(
+            partner.height,
+            math.max(
+              x < left.width ? left.height : 0.0,
+              x + c.width > w - right.width ? right.height : 0.0,
+            ),
+          ) +
+          gap;
+      final double y;
       if (c.height <= bottom - top) {
-        region = Rect.fromLTRB(0, top, w, bottom);
+        // Between the plates and the slot.
+        y = top + (bottom - top - c.height) / 2;
       } else if (c.height <= h - top) {
-        region = Rect.fromLTRB(0, top, w, h);
+        // Below the plates, over the slot if it must.
+        y = top + (h - top - c.height) / 2;
       } else {
-        region = Offset.zero & size;
+        // A very short felt: at the bottom, as clear of the plates as it
+        // can be.
+        y = math.max(0, h - c.height);
       }
-      positionChild(
-        _Id.center,
-        Offset(
-          region.left + (region.width - c.width) / 2,
-          region.top + (region.height - c.height) / 2,
-        ),
-      );
+      positionChild(_Id.center, Offset(x, y));
       return;
     }
 
@@ -201,9 +206,9 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
     final byHeight = (h - top0) / trickSpan;
     var cw = math.min(maxCard, math.min(byWidth, byHeight)).floorToDouble();
     double? trickTop;
-    bool clear(double cw, double ty) {
+    var trickLeft = (w - cw * trickSpan) / 2;
+    bool clear(double cw, double x0, double ty) {
       final span = cw * trickSpan, ch = cw * 1.4;
-      final x0 = (w - span) / 2;
       final cards = [
         Rect.fromLTWH(x0 + (span - cw) / 2, ty, cw, ch), // top
         Rect.fromLTWH(x0, ty + (span - ch) / 2, cw, ch), // left
@@ -213,28 +218,36 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
       return !cards.any((c) => blockers.any((b) => b.overlaps(c)));
     }
 
-    // Biggest first, so a clear size of at least [minCard] always wins. If
-    // none clears (unusually long captions), a smaller trick that touches
-    // nothing beats an overlapping one, down to [floorCard].
+    // Biggest first, so a clear size of at least [minCard] always wins. A
+    // trick may move off-centre (between the side plates) to clear the slot
+    // or the piles. If nothing clears, a smaller trick that touches nothing
+    // beats an overlapping one, down to [floorCard].
+    search:
     for (; cw >= floorCard; cw -= 1) {
       final span = cw * trickSpan;
+      final centredX = (w - span) / 2;
+      final maxShift = math.max(0.0, centredX - colW - gap);
       final centred = top0 + (h - top0 - span) / 2;
-      if (clear(cw, centred)) {
-        trickTop = centred;
-        break;
-      }
-      if (clear(cw, top0)) {
-        trickTop = top0;
-        break;
+      for (final ty in [centred, top0]) {
+        for (var d = 0.0; d <= maxShift; d += 2) {
+          for (final x0 in d == 0 ? [centredX] : [centredX - d, centredX + d]) {
+            if (clear(cw, x0, ty)) {
+              trickTop = ty;
+              trickLeft = x0;
+              break search;
+            }
+          }
+        }
       }
     }
     if (trickTop == null) {
       cw = math.max(minCard, math.min(cw, byHeight));
       trickTop = top0;
+      trickLeft = (w - cw * trickSpan) / 2;
     }
     final span = cw * trickSpan;
     layoutChild(_Id.center, BoxConstraints.tight(Size.square(span)));
-    positionChild(_Id.center, Offset((w - span) / 2, trickTop));
+    positionChild(_Id.center, Offset(trickLeft, trickTop));
 
     // Side plates level with the left/right cards, but clear of the piles
     // and the slot below them. Both share one height so the table looks

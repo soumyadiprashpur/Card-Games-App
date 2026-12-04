@@ -23,7 +23,7 @@ class SixCard extends StatelessWidget {
     final active = shown > 0;
     return Opacity(
       // Unused sixes stay readable (audit device 21).
-      opacity: active ? 1 : 0.55,
+      opacity: active ? 1 : 0.8,
       child: Container(
         width: width,
         height: width * 1.42,
@@ -51,7 +51,7 @@ class SixCard extends StatelessWidget {
             for (var i = 0; i < 6; i++)
               Center(
                 child: Opacity(
-                  opacity: i < shown ? 1 : 0.15,
+                  opacity: i < shown ? 1 : 0.3,
                   child: SuitMark(suit: suit, size: width * 0.3),
                 ),
               ),

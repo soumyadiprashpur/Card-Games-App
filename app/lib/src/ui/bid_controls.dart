@@ -29,10 +29,14 @@ class _BidControlsState extends ConsumerState<BidControls> {
     ]..sort();
     final h = widget.compact ? 44.0 : 52.0;
     final padding = EdgeInsets.symmetric(horizontal: widget.compact ? 6 : 16);
+    // The compact (landscape rail) controls are 44 tall and so is their
+    // tap area, so all of them fit a short rail without scrolling.
+    final tap = widget.compact ? MaterialTapTargetSize.shrinkWrap : null;
     final pass = OutlinedButton(
       style: OutlinedButton.styleFrom(
         minimumSize: Size(widget.compact ? 48 : 64, h),
         padding: padding,
+        tapTargetSize: tap,
       ),
       onPressed: busy ? null : () => sendMove(context, ref, const PassMove()),
       child: const Text(
@@ -55,6 +59,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
         foregroundColor: Royal.velvetDark,
         disabledBackgroundColor: Royal.creamFaint,
         minimumSize: Size(widget.compact ? 44 : 48, widget.compact ? 44 : 48),
+        tapTargetSize: tap,
       ),
       icon: Icon(icon),
       onPressed: to == null ? null : () => setState(() => _value = to),
@@ -84,6 +89,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
       style: FilledButton.styleFrom(
         minimumSize: Size(widget.compact ? 48 : 64, h),
         padding: padding,
+        tapTargetSize: tap,
       ),
       onPressed: busy ? null : () => sendMove(context, ref, BidMove(value)),
       child: Text(
@@ -101,7 +107,7 @@ class _BidControlsState extends ConsumerState<BidControls> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(child: stepper),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(flex: 3, child: bid),
@@ -132,12 +138,20 @@ class _BidControlsState extends ConsumerState<BidControls> {
 /// The double / redouble decision, shown as a card in the middle of the
 /// felt so the hand below doesn't move. "No double" is the default.
 class DoublePrompt extends ConsumerWidget {
-  const DoublePrompt({super.key, required this.ctx, this.compact = false});
+  const DoublePrompt({
+    super.key,
+    required this.ctx,
+    this.compact = false,
+    this.inRow = false,
+  });
   final TableCtx ctx;
 
   /// Just the two buttons, stacked, for the landscape side rail (the status
   /// line above them asks the question).
   final bool compact;
+
+  /// With [compact]: the buttons side by side (the portrait bottom panel).
+  final bool inRow;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -156,22 +170,35 @@ class DoublePrompt extends ConsumerWidget {
     // Labels keep their full size (they wrap rather than shrink).
     const buttonPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
     if (compact) {
+      final noButton = FilledButton(
+        style: FilledButton.styleFrom(padding: buttonPadding),
+        onPressed: ctx.busy ? null : () => sendMove(context, ref, no),
+        child: Text(
+          redouble ? 'No redouble' : 'No double',
+          textAlign: TextAlign.center,
+        ),
+      );
+      final yesButton = OutlinedButton(
+        style: OutlinedButton.styleFrom(padding: buttonPadding),
+        onPressed: ctx.busy ? null : () => sendMove(context, ref, yes),
+        child: Text(
+          redouble ? 'Redouble (×4)' : 'Double (×2)',
+          textAlign: TextAlign.center,
+        ),
+      );
+      if (inRow) {
+        return Row(
+          children: [
+            Expanded(child: noButton),
+            const SizedBox(width: 10),
+            Expanded(child: yesButton),
+          ],
+        );
+      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          FilledButton(
-            style: FilledButton.styleFrom(padding: buttonPadding),
-            onPressed: ctx.busy ? null : () => sendMove(context, ref, no),
-            child: Text(redouble ? 'No redouble' : 'No double'),
-          ),
-          const SizedBox(height: 6),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(padding: buttonPadding),
-            onPressed: ctx.busy ? null : () => sendMove(context, ref, yes),
-            child: Text(redouble ? 'Redouble (×4)' : 'Double (×2)'),
-          ),
-        ],
+        children: [noButton, const SizedBox(height: 6), yesButton],
       );
     }
     return Container(

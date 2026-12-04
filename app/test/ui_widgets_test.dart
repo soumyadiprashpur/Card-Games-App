@@ -424,6 +424,69 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a non-bidder never sees "only you" when someone else '
+      'reveals (N1)', (tester) async {
+    // East bid; North or West (a bot) calls for the reveal.
+    final s = find2(
+      (seed) => playUntil(
+        eastBidsPlay(seed, TrumpChoice.joker),
+        (s) =>
+            s.turn != Seats.south &&
+            s.turn != Seats.east &&
+            canCall(s, s.turn!),
+      ),
+    );
+    await openTable(tester, s, thinker: revealingThinker);
+    expect(find.text('Trump: hidden'), findsOneWidget);
+    var sawPublic = false;
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(find.text('only you'), findsNothing, reason: 'frame $i');
+      expect(find.text('Only you know'), findsNothing, reason: 'frame $i');
+      final m = containerOf(tester).read(gameProvider).match!;
+      if (m.state.trumpRevealed &&
+          find.text('everyone').evaluate().isNotEmpty) {
+        sawPublic = true;
+      }
+    }
+    expect(sawPublic, isTrue);
+    await letBotsPlay(tester);
+  });
+
+  for (final size in const [Size(360, 640), Size(360, 580)]) {
+    testWidgets('a short portrait screen asks about doubling below the felt '
+        'at $size', (tester) async {
+      await openTable(
+        tester,
+        eastBidsUntilSouthDoubles(4, TrumpChoice.spades),
+        size: size,
+      );
+      expect(find.text('Double the contract?'), findsNothing);
+      final slotRect = tester.getRect(find.byKey(const ValueKey('trump-slot')));
+      final plates = [
+        for (final seat in [Seats.west, Seats.north, Seats.east])
+          tester.getRect(find.byKey(ValueKey('plate-$seat'))),
+      ];
+      for (final label in ['No double', 'Double (×2)']) {
+        final b = buttonWith(label);
+        expect(b.hitTestable(), findsOneWidget, reason: label);
+        final r = tester.getRect(b);
+        expect(r.top, greaterThan(slotRect.bottom), reason: 'below the felt');
+        for (final p in plates) {
+          expect(r.overlaps(p), isFalse);
+        }
+        expect(r.height, greaterThanOrEqualTo(48));
+      }
+      expect(find.text('East bid 16. Double it?'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('No double'));
+      await tester.pump();
+      final m = containerOf(tester).read(gameProvider).match!;
+      expect(m.log.first.move, const NoDoubleMove());
+      await letBotsPlay(tester);
+    });
+  }
+
   group('table text', () {
     SeatView viewWith(MatchState s, List<int> scores) => Engine.viewFor(
       MatchState.fromJson({...s.toJson(), 'scores': scores}),

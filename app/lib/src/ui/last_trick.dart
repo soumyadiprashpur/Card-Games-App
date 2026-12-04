@@ -181,7 +181,7 @@ class WonPile extends StatelessWidget {
             widthFactor: 1,
             heightFactor: 1,
             child: Opacity(
-              opacity: n == 0 ? 0.65 : 1, // still readable at ×0
+              opacity: n == 0 ? 0.85 : 1, // still readable at ×0
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
