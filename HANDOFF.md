@@ -3,7 +3,19 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶ NEWEST (2026-12-04 evening)
+## ▶▶▶▶▶▶▶▶ NEWEST (2026-12-04 night)
+- **Pushed `8d3ff1a`: play-with-friends screens and online table.** App **415/415** on three runs. Friends hub, lobby, RoomGuard routes, "Rejoin room" on Home, OnlineTableScope, banners, real names.
+  - Design choice to confirm with the user: the app opens on Home with a "Rejoin room" button rather than auto-opening the room.
+- **Running:**
+  1. **First real end-to-end online test on the emulator** against the local server, with headless "friend" clients in the new `tool/onlineqa/`. Output in `app/build/onlineqa-*`.
+  2. **Flaky online tests:** `online_room_test` reconnect resend, `friends_online_test`. Plus protocol gaps: hostChanged event, closesAt, ack counts, skip votes in the client, turnLimitMs, reconnect attempts, missed hand result after resync. Also the table README.
+- **Next:**
+  1. Fix what the emulator test finds.
+  2. UI for the new protocol fields.
+  3. Oracle deploy, when the user is ready.
+  4. Firebase sign-in once the app ID is chosen.
+
+## ▶▶▶▶▶▶▶ (older) 2026-12-04 evening
 - **Pushed (all verified):**
   - `90ca8ee` A1: TableModel/MatchCommands. App 200, engine 92.
   - `61b8062` server wiring (SQLite + TimerPolicy + Sweeper), Skip/reclaim controls, Oracle deploy kit, `docs/friends/oracle-setup.md`.
