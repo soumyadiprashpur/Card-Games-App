@@ -3,7 +3,18 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶▶ NEWEST (2026-12-04 night)
+## ▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 ~04:30 IST)
+- **First real online match on the emulator: mostly PASS.**
+  - Report: `docs/audit/online-e2e.md`.
+  - Tools: `tool/onlineqa/friend.dart` (headless friend client) and `s.ps1`.
+  - The server hard-kill mid-match resumed from SQLite.
+- **Running fixes (separate files):**
+  - **Online/server agent** (owns `server/**` and `app/lib/src/online/**`): flaky online tests, protocol gaps (hostChanged, closesAt, ack counts, skip votes, turnLimitMs, reconnect attempts), resetting non-host ready at match end (bug 1, server side), a longer hand pause, per-seat connected=false while offline, the loopback per-IP limit.
+  - **UI agent** (owns `app/lib/src/ui/**`, `online_table_source.dart`, `app.dart`, friends/table tests): match result shown before the lobby, "You is playing" text, own-turn countdown, relaunch goes to Home when an online room is active, Continue while bot-controlled, grey dots while reconnecting, name semantics, landscape room code, 5-card single row.
+- **Then:** verify both suites twice, push, and re-run the online e2e with `tool/onlineqa`.
+- **Open user decision:** app start behaviour during an online game. Currently Home plus a "Rejoin" button. The UI agent is making relaunch go to Home rather than the offline table.
+
+## ▶▶▶▶▶▶▶▶ (older) 2026-12-04 night
 - **Pushed `8d3ff1a`: play-with-friends screens and online table.** App **415/415** on three runs. Friends hub, lobby, RoomGuard routes, "Rejoin room" on Home, OnlineTableScope, banners, real names.
   - Design choice to confirm with the user: the app opens on Home with a "Rejoin room" button rather than auto-opening the room.
 - **Running:**
