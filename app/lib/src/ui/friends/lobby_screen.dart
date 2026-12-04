@@ -160,9 +160,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         context: context,
         builder: (c) => AlertDialog(
           title: Text('Start with $bots ${bots == 1 ? 'bot' : 'bots'}?'),
-          content: Text(
-            'Empty seats will be played by $label bots.',
-          ),
+          content: Text('Empty seats will be played by $label bots.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c, false),
@@ -216,7 +214,11 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
       }
     } else if (s.isEmpty) {
       out.add(
-        _SeatAction('Sit here', Icons.event_seat, () => _run(() => _ctrl.sit(seat))),
+        _SeatAction(
+          'Sit here',
+          Icons.event_seat,
+          () => _run(() => _ctrl.sit(seat)),
+        ),
       );
     }
     if (s.isEmpty) {
@@ -403,14 +405,17 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     ];
   }
 
-  Widget _seats(OnlineRoomState state, RoomSnapshot room, {required bool compact}) =>
-      _SeatTable(
-        room: room,
-        mySeat: state.mySeat!,
-        compact: compact,
-        canTap: (seat) => _actionsFor(state, seat).isNotEmpty,
-        onTap: (seat) => _openSeat(state, seat),
-      );
+  Widget _seats(
+    OnlineRoomState state,
+    RoomSnapshot room, {
+    required bool compact,
+  }) => _SeatTable(
+    room: room,
+    mySeat: state.mySeat!,
+    compact: compact,
+    canTap: (seat) => _actionsFor(state, seat).isNotEmpty,
+    onTap: (seat) => _openSeat(state, seat),
+  );
 
   Widget _portrait(OnlineRoomState state, RoomSnapshot room) => Center(
     child: ConstrainedBox(
@@ -476,9 +481,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
       for (var i = 0; i < 4; i++)
         if (i != me && room.seats[i].isHuman && !room.seats[i].ready)
           '${room.seats[i].name ?? 'a player'} to be ready'
-        else if (i != me &&
-            room.seats[i].isHuman &&
-            !room.seats[i].connected)
+        else if (i != me && room.seats[i].isHuman && !room.seats[i].connected)
           '${room.seats[i].name ?? 'a player'} to reconnect',
     ];
     final canStart = host && lobby && waitingFor.isEmpty && !busy;
@@ -765,7 +768,10 @@ class LobbySeatPlate extends StatelessWidget {
                     info.status,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: smallSize, color: Royal.textSoft),
+                    style: TextStyle(
+                      fontSize: smallSize,
+                      color: Royal.textSoft,
+                    ),
                   ),
                 ],
               ),

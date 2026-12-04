@@ -8,6 +8,7 @@ import 'package:twentynine/src/online/online_room_controller.dart';
 import 'package:twentynine/src/online/online_store.dart';
 import 'package:twentynine/src/online/protocol.dart';
 import 'package:twentynine/src/online/room_socket.dart';
+import 'package:twentynine/src/table/online_table_source.dart' show matchKey;
 import 'package:twentynine/src/ui/friends/room_guard.dart';
 
 import '../real_fonts.dart';
@@ -92,9 +93,15 @@ void main() {
         find.byKey(const ValueKey('code-field')),
         'code at $size',
       );
-      await tester.enterText(find.byKey(const ValueKey('code-field')), '482913');
+      await tester.enterText(
+        find.byKey(const ValueKey('code-field')),
+        '482913',
+      );
       await tester.pumpAndSettle();
-      expect(find.text('No room with code 482913. Check the code.'), findsOneWidget);
+      expect(
+        find.text('No room with code 482913. Check the code.'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
 
@@ -197,15 +204,21 @@ void main() {
 
     final playing = roomWith(status: RoomStatus.playing);
     final lobbyNotReady = roomWith(matchNo: 1);
-    final lobbyReady = roomWith(seats: [
-      human(0, 'Rahul', ready: true),
-      emptySeat(1),
-      emptySeat(2),
-      emptySeat(3),
-    ], matchNo: 1);
+    final lobbyReady = roomWith(
+      seats: [
+        human(0, 'Rahul', ready: true),
+        emptySeat(1),
+        emptySeat(2),
+        emptySeat(3),
+      ],
+      matchNo: 1,
+    );
 
     test('the lobby follows the match start', () {
-      expect(roomRouteFor(inRoom(playing), onTable: false), '/room/482913/table');
+      expect(
+        roomRouteFor(inRoom(playing), onTable: false),
+        '/room/482913/table',
+      );
       expect(roomRouteFor(inRoom(playing), onTable: true), isNull);
       expect(roomRouteFor(inRoom(lobbyNotReady), onTable: false), isNull);
       expect(roomRouteFor(const OnlineRoomState(), onTable: true), isNull);
@@ -216,15 +229,44 @@ void main() {
       expect(over.matchOver, isTrue);
       OnlineRoomState with_(RoomSnapshot r, OnlineMatch? m) =>
           inRoom(r).copyWith(match: () => m);
-      expect(roomRouteFor(with_(lobbyNotReady, over), onTable: true), isNull);
+      final key = matchKey(over);
+      expect(key, 'r_test:1');
+      // Ready or not (a server may leave every seat ready after the match),
+      // the result stays until this player is done with it.
+      for (final room in [lobbyNotReady, lobbyReady]) {
+        expect(roomRouteFor(with_(room, over), onTable: true), isNull);
+        expect(
+          roomRouteFor(
+            with_(room, over),
+            onTable: true,
+            resultDone: 'r_test:0',
+          ),
+          isNull,
+        );
+        expect(
+          roomRouteFor(with_(room, over), onTable: true, resultDone: key),
+          '/room/482913',
+        );
+        // Already in the lobby: stay there.
+        expect(
+          roomRouteFor(with_(room, over), onTable: false, resultDone: key),
+          isNull,
+        );
+      }
       expect(
-        roomRouteFor(with_(lobbyReady, over), onTable: true),
+        roomRouteFor(with_(lobbyNotReady, null), onTable: true),
         '/room/482913',
       );
-      expect(roomRouteFor(with_(lobbyNotReady, null), onTable: true), '/room/482913');
       // A lobby snapshot racing ahead of the final state: stay.
       final midMatch = matchOf(Engine.newMatch(matchSeed: 1, firstDealer: 0));
-      expect(roomRouteFor(with_(lobbyReady, midMatch), onTable: true), isNull);
+      expect(
+        roomRouteFor(
+          with_(lobbyReady, midMatch),
+          onTable: true,
+          resultDone: key,
+        ),
+        isNull,
+      );
     });
   });
 }

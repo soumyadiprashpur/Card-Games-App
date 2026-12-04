@@ -54,6 +54,11 @@ sealed class ServerMsg {
           serverNow: j['serverNow'] as int,
           canSkip: j['canSkip'] as bool,
           skip: (j['skip'] as Map?)?.cast<String, Object?>(),
+          turnLimitMs: j['turnLimitMs'] as int?,
+          handAck: j['handAck'] == null
+              ? null
+              : HandAckStatus.fromJson(
+                  (j['handAck'] as Map).cast<String, Object?>()),
           seats: [for (final s in objs(j['seats'])) SeatStatus.fromJson(s)],
           events: [for (final e in objs(j['events'])) PublicEvent.fromJson(e)],
         ),
@@ -79,6 +84,13 @@ sealed class ServerMsg {
         ),
       'pong' =>
         Pong(re: re, ts: j['ts'] as int, serverNow: j['serverNow'] as int),
+      'hostChanged' => HostChanged(
+          playerId: j['playerId'] as String?,
+          name: j['name'] as String?,
+          previousPlayerId: j['previousPlayerId'] as String?,
+          previousName: j['previousName'] as String?,
+          reason: j['reason'] as String,
+        ),
       'kicked' => const Kicked(),
       'left' => Left(re: re),
       'roomClosed' => RoomClosed(reason: j['reason'] as String),
@@ -183,6 +195,8 @@ class RoomInfo {
     required this.seats,
     required this.teamWins,
     required this.matchNo,
+    this.expiresAt,
+    this.idleClosesAt,
   });
   final String roomId;
   final String code;
@@ -199,6 +213,14 @@ class RoomInfo {
   final List<int> teamWins;
   final int matchNo;
 
+  /// Epoch ms when the room closes as `expired` (created + `roomMaxAge`).
+  /// Optional: absent from older servers.
+  final int? expiresAt;
+
+  /// Epoch ms when a post-match lobby closes as `idle` unless something
+  /// changes (last commit + `postMatchIdleClose`); null otherwise.
+  final int? idleClosesAt;
+
   Map<String, Object?> toJson() => {
         'roomId': roomId,
         'code': code,
@@ -209,6 +231,8 @@ class RoomInfo {
         'seats': [for (final s in seats) s.toJson()],
         'teamWins': teamWins,
         'matchNo': matchNo,
+        if (expiresAt != null) 'expiresAt': expiresAt,
+        if (idleClosesAt != null) 'idleClosesAt': idleClosesAt,
       };
 
   factory RoomInfo.fromJson(Map<String, Object?> j) {
@@ -227,6 +251,8 @@ class RoomInfo {
       ],
       teamWins: (j['teamWins'] as List).cast<int>(),
       matchNo: j['matchNo'] as int,
+      expiresAt: j['expiresAt'] as int?,
+      idleClosesAt: j['idleClosesAt'] as int?,
     );
   }
 }
@@ -275,6 +301,8 @@ class StateMsg extends ServerMsg {
     required this.serverNow,
     required this.canSkip,
     this.skip,
+    this.turnLimitMs,
+    this.handAck,
     required this.seats,
     required this.events,
   });
@@ -294,6 +322,13 @@ class StateMsg extends ServerMsg {
 
   /// `{votes:[seat], needed:[seat]}` (S3, Skip online).
   final Map<String, Object?>? skip;
+
+  /// The full length (ms) of the turn that [turnDeadline] ends, so a client
+  /// can draw the remaining fraction. Set exactly when [turnDeadline] is.
+  final int? turnLimitMs;
+
+  /// Hand-end pause acknowledgements; set exactly while [pauseUntil] is.
+  final HandAckStatus? handAck;
   final List<SeatStatus> seats;
 
   /// Events produced by the action that led to [stateVersion]; empty on a
@@ -314,9 +349,32 @@ class StateMsg extends ServerMsg {
         'serverNow': serverNow,
         'canSkip': canSkip,
         if (skip != null) 'skip': skip,
+        if (turnLimitMs != null) 'turnLimitMs': turnLimitMs,
+        if (handAck != null) 'handAck': handAck!.toJson(),
         'seats': [for (final s in seats) s.toJson()],
         'events': [for (final e in events) e.toJson()],
       };
+}
+
+/// `state.handAck`: who has acknowledged the result of hand [hand]
+/// ("Ready 2/4"). [needed] are the seats the pause waits for (connected
+/// humans); [acked] ⊆ [needed]. Both sorted.
+class HandAckStatus {
+  const HandAckStatus({
+    required this.hand,
+    required this.acked,
+    required this.needed,
+  });
+  final int hand;
+  final List<int> acked;
+  final List<int> needed;
+  Map<String, Object?> toJson() =>
+      {'hand': hand, 'acked': acked, 'needed': needed};
+  factory HandAckStatus.fromJson(Map<String, Object?> j) => HandAckStatus(
+        hand: j['hand'] as int,
+        acked: (j['acked'] as List).cast<int>(),
+        needed: (j['needed'] as List).cast<int>(),
+      );
 }
 
 class ActionResult extends ServerMsg {
@@ -403,6 +461,35 @@ class Pong extends ServerMsg {
   String get t => 'pong';
   @override
   Map<String, Object?> body() => {'ts': ts, 'serverNow': serverNow};
+}
+
+/// The host moved to another player, sent to everyone in the room just
+/// before the `room` message that shows it. [reason]: `left` (the host
+/// left) or `disconnected` (the host was offline too long in the lobby).
+/// Players are named by `playerId` + display name (never a uid).
+class HostChanged extends ServerMsg {
+  const HostChanged({
+    required this.playerId,
+    required this.name,
+    required this.previousPlayerId,
+    required this.previousName,
+    required this.reason,
+  });
+  final String? playerId;
+  final String? name;
+  final String? previousPlayerId;
+  final String? previousName;
+  final String reason;
+  @override
+  String get t => 'hostChanged';
+  @override
+  Map<String, Object?> body() => {
+        'playerId': playerId,
+        'name': name,
+        'previousPlayerId': previousPlayerId,
+        'previousName': previousName,
+        'reason': reason,
+      };
 }
 
 class Kicked extends ServerMsg {

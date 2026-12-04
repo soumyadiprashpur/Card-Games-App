@@ -71,6 +71,17 @@ abstract interface class SeatReclaimer {
   Future<String?> reclaimSeat();
 }
 
+/// A match source with a room to go back to after the match (online): the
+/// match result then offers "Back to lobby" when [canReturnToLobby] (the
+/// host). Offline commands don't implement it.
+abstract interface class MatchResultExits {
+  /// Whether "Back to lobby" is offered now.
+  bool get canReturnToLobby;
+
+  /// Leaves the match result for the room's lobby, without a rematch vote.
+  void backToLobby(BuildContext context);
+}
+
 /// Sends a human move; shows why if it was refused.
 Future<void> sendMove(BuildContext context, WidgetRef ref, Move move) async {
   final err = await ref.read(matchCommandsProvider).play(move);

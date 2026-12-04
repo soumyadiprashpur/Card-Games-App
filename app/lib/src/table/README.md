@@ -21,22 +21,27 @@ final matchCommandsProvider = Provider<MatchCommands>(...); // default: offline
 
 Both declare `dependencies: const []`, so they can be overridden in a
 **nested** `ProviderScope`. `/table` uses the defaults. The online route
-mounts the same `TableScreen` like this:
+(`app.dart`) mounts the same `TableScreen` inside `OnlineTableScope`
+(`online_table_source.dart`):
 
 ```dart
 GoRoute(
   path: '/room/:code/table',
-  builder: (_, state) => ProviderScope(
-    overrides: [
-      tableModelProvider.overrideWith(
-        (ref) => onlineTableModel(ref.watch(onlineMatchProvider(code)))),
-      matchCommandsProvider.overrideWith(
-        (ref) => OnlineMatchCommands(ref, code)),
-    ],
-    child: const TableScreen(),
+  builder: (_, state) => RoomGuard(
+    code: state.pathParameters['code']!,
+    onTable: true,
+    child: const OnlineTableScope(child: TableScreen()),
   ),
 ),
 ```
+
+`OnlineTableScope` does the overrides itself, in its own nested scope:
+`tableModelProvider` ← `onlineTableModelProvider` (built from
+`onlineRoomProvider`), `matchCommandsProvider` ← `onlineMatchCommandsProvider`,
+and `trickCollectedProvider` ← its release callback. It also turns on
+`OnlineRoomController.holdAfterTrick`, releases a collection hold the table
+could not animate (safety timer `OnlineTableScope.collectFallback`), and
+drops a stale hand acknowledgement when the server's hand pause ends.
 
 `app/test/table/table_source_test.dart` mounts the table exactly this way,
 with a model built only from a JSON round-tripped `SeatView` and legal list.

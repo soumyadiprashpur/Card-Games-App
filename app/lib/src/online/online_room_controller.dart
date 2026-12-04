@@ -70,6 +70,8 @@ class OnlineMatch {
     required this.seats,
     required this.events,
     required this.previousView,
+    this.turnLimitMs,
+    this.handAck,
   });
 
   factory OnlineMatch.from(StateMsg s, int matchNo, SeatView? previous) =>
@@ -88,6 +90,8 @@ class OnlineMatch {
         seats: List.unmodifiable(s.seats),
         events: List.unmodifiable(s.events),
         previousView: previous,
+        turnLimitMs: s.turnLimitMs,
+        handAck: s.handAck,
       );
 
   final String roomId;
@@ -105,8 +109,19 @@ class OnlineMatch {
   final int? pauseUntil;
   final int serverNow;
   final bool canSkip;
+
+  /// Skip votes (`state.skip`): `votes`, `needed`, `count`, `running`.
+  /// Null when Skip is not offered.
   final SkipStatus? skip;
   final List<SeatStatus> seats;
+
+  /// The full length (ms) of the turn [turnDeadline] ends (null from older
+  /// servers or when there is no deadline).
+  final int? turnLimitMs;
+
+  /// Hand-end pause acks ("Ready 2/4"): `hand`, `acked`, `needed`. Set
+  /// while [pauseUntil] is (newer servers).
+  final HandAckStatus? handAck;
 
   /// Events of the action that produced this version (empty on a resync).
   final List<RoomEvent> events;
@@ -136,6 +151,38 @@ class RoomExit {
   final String message;
 }
 
+/// The host moved to another player (`hostChanged`), for a one-off toast.
+class HostChange {
+  const HostChange({
+    required this.previousName,
+    required this.name,
+    required this.reason,
+    required this.youAreHost,
+  });
+
+  /// Display names (null if unknown).
+  final String? previousName;
+  final String? name;
+
+  /// `left` or `disconnected`.
+  final String reason;
+
+  /// The new host is this client.
+  final bool youAreHost;
+
+  /// "Rahul left. Priya is now the host." / "… You are now the host."
+  String get message {
+    final who = previousName ?? 'The host';
+    final first = reason == 'disconnected'
+        ? '$who lost connection.'
+        : '$who left.';
+    final next = youAreHost
+        ? 'You are now the host.'
+        : '${name ?? 'Someone else'} is now the host.';
+    return '$first $next';
+  }
+}
+
 class OnlineRoomState {
   const OnlineRoomState({
     this.connection = ConnectionStatus.idle,
@@ -154,10 +201,25 @@ class OnlineRoomState {
     this.notice,
     this.exit,
     this.resuming = false,
+    this.hostChange,
+    this.nextRetryAt,
+    this.serverUnreachable = false,
   });
 
   final ConnectionStatus connection;
+
+  /// Reconnect attempts since the connection was lost (1 for the first
+  /// retry, counting up while `reconnecting`); 0 once online again.
   final int reconnectAttempt;
+
+  /// When the next reconnect attempt starts (local time), while
+  /// `reconnecting`; null otherwise.
+  final DateTime? nextRetryAt;
+
+  /// While not online: the last attempt could not reach the server at all
+  /// (server down / no network), not just a dropped socket. Lets the UI say
+  /// "Can't reach the server" instead of "Reconnecting…".
+  final bool serverUnreachable;
   final Duration? rtt;
   final int clockOffsetMs;
 
@@ -193,6 +255,9 @@ class OnlineRoomState {
 
   /// Reconnecting into a saved room ("Rejoining room …").
   final bool resuming;
+
+  /// The last host change, for a toast. `clearHostChange()` clears it.
+  final HostChange? hostChange;
 
   bool get online => connection == ConnectionStatus.online;
   bool get inRoom => room != null;
@@ -232,15 +297,41 @@ class OnlineRoomState {
       },
   ];
 
-  /// Connected flag per seat (bots count as connected).
+  /// Whether the per-seat [connected] flags are current: only while this
+  /// client is online. Otherwise they are unknown and [connected] reads all
+  /// false (no green dots while we are the ones offline).
+  bool get seatsConnectionKnown => online;
+
+  /// Connected flag per seat (bots count as connected). All false while
+  /// this client is not online (see [seatsConnectionKnown]).
   List<bool> get connected => [
     for (var i = 0; i < 4; i++)
       switch (room?.seats[i]) {
+        _ when !online => false,
         null => false,
         final s when s.isBot => true,
         final s => s.connected,
       },
   ];
+
+  /// My rematch vote after a match (`room.seats[mySeat].ready`).
+  bool get myReady {
+    final s = mySeat;
+    return s != null && (room?.seats[s].ready ?? false);
+  }
+
+  /// The match is over (room back in the lobby) and I have not voted for a
+  /// rematch yet: keep showing the match result. `rematch()` votes.
+  bool get awaitingRematchVote =>
+      (match?.matchOver ?? false) &&
+      room?.status == RoomStatus.lobby &&
+      !myReady;
+
+  /// Rematch votes in the post-match lobby: (humans ready, humans seated).
+  (int, int) get rematchVotes {
+    final humans = room?.seats.where((s) => s.isHuman) ?? const <RoomSeat>[];
+    return (humans.where((s) => s.ready).length, humans.length);
+  }
 
   /// For a human seat currently played by a bot: that human's name
   /// ("Bot · for Rahul"), else null.
@@ -255,6 +346,32 @@ class OnlineRoomState {
     final d = match?.turnDeadline;
     return d == null ? null : d - clockOffsetMs;
   }
+
+  /// The full length of the current turn (`state.turnLimitMs`), or null.
+  Duration? get turnLimit {
+    final ms = match?.turnDeadline == null ? null : match?.turnLimitMs;
+    return ms == null ? null : Duration(milliseconds: ms);
+  }
+
+  /// When the room will close (age cap or post-match idle), in local epoch
+  /// ms, or null. `room.closesBecause` says why.
+  int? get roomClosesAtLocal {
+    final c = room?.closesAt;
+    return c == null ? null : c - clockOffsetMs;
+  }
+
+  /// Skip votes, when Skip is offered (else null).
+  SkipStatus? get skip => match?.skip;
+
+  /// I accepted Skip for this hand.
+  bool get mySkipVote {
+    final s = mySeat;
+    return s != null && (match?.skip?.votes.contains(s) ?? false);
+  }
+
+  /// Hand-end pause acks ("Ready 2/4"), while the pause runs.
+  HandAckStatus? get handAck =>
+      match?.pauseUntil == null ? null : match?.handAck;
 
   OnlineRoomState copyWith({
     ConnectionStatus? connection,
@@ -273,6 +390,9 @@ class OnlineRoomState {
     String? Function()? notice,
     RoomExit? Function()? exit,
     bool? resuming,
+    HostChange? Function()? hostChange,
+    DateTime? Function()? nextRetryAt,
+    bool? serverUnreachable,
   }) => OnlineRoomState(
     connection: connection ?? this.connection,
     reconnectAttempt: reconnectAttempt ?? this.reconnectAttempt,
@@ -290,6 +410,9 @@ class OnlineRoomState {
     notice: notice == null ? this.notice : notice(),
     exit: exit == null ? this.exit : exit(),
     resuming: resuming ?? this.resuming,
+    hostChange: hostChange == null ? this.hostChange : hostChange(),
+    nextRetryAt: nextRetryAt == null ? this.nextRetryAt : nextRetryAt(),
+    serverUnreachable: serverUnreachable ?? this.serverUnreachable,
   );
 }
 
@@ -327,6 +450,10 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
   String? _resumeRoomId;
   bool _resumeRequested = false;
 
+  /// The last hand this client acknowledged (`roomId:matchNo:hand`), so a
+  /// resync during the same pause does not prompt again.
+  String? _ackedHandKey;
+
   /// When true, the controller enters [OnlineRoomState.collecting] by itself
   /// right after applying a state that completed a trick, so the following
   /// messages queue until the UI calls `setCollecting(false)`. The table
@@ -344,7 +471,8 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     _socket = ref.read(roomSocketFactoryProvider)(_resumeInfo);
     _subs
       ..add(_socket.messages.listen(_onMessage))
-      ..add(_socket.statusChanges.listen(_onStatus));
+      ..add(_socket.statusChanges.listen(_onStatus))
+      ..add(_socket.attemptChanges.listen(_onAttempt));
     ref.onDispose(() {
       for (final s in _subs) {
         s.cancel();
@@ -506,6 +634,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     final n = state.handToAck;
     if (n == null) return;
     _socket.send(HandAckMsg(handNumber: n));
+    _ackedHandKey = _handKey(n);
     _set(state.copyWith(handToAck: () => null));
   }
 
@@ -522,6 +651,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
       _set(state.copyWith(error: () => null, errorCode: () => null));
   void clearNotice() => _set(state.copyWith(notice: () => null));
   void clearExit() => _set(state.copyWith(exit: () => null));
+  void clearHostChange() => _set(state.copyWith(hostChange: () => null));
 
   /// The UI's trick-collection hold. While true, game messages queue; when
   /// set back to false they are applied in order (stopping again if one of
@@ -615,12 +745,27 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     if (done != null && !done.isCompleted) done.complete(error);
   }
 
+  void _onAttempt(int attempt) {
+    _set(
+      state.copyWith(
+        reconnectAttempt: attempt,
+        nextRetryAt: () => _socket.nextRetryAt,
+        serverUnreachable: _socket.unreachable,
+      ),
+    );
+  }
+
   void _onStatus(ConnectionStatus s) {
     _set(
       state.copyWith(
         connection: s,
         reconnectAttempt: _socket.attempt,
         rtt: _socket.rtt,
+        nextRetryAt: s == ConnectionStatus.reconnecting
+            ? null
+            : () => null,
+        serverUnreachable:
+            s != ConnectionStatus.online && _socket.unreachable,
       ),
     );
     if (s != ConnectionStatus.online) {
@@ -750,6 +895,19 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
         _exitRoom(
           RoomExit(RoomExitKind.closed, friendlyRoomClosed(msg.reason)),
         );
+      case HostChangedMsg():
+        if (!state.inRoom) break;
+        final me = state.room?.youPlayerId;
+        _set(
+          state.copyWith(
+            hostChange: () => HostChange(
+              previousName: msg.previousName,
+              name: msg.name,
+              reason: msg.reason,
+              youAreHost: me != null && me == msg.playerId,
+            ),
+          ),
+        );
       case WelcomeMsg() || PongMsg() || ServerRestartingMsg():
         break;
     }
@@ -792,6 +950,9 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     }
   }
 
+  String _handKey(int hand) =>
+      '${state.match?.roomId}:${state.match?.matchNo}:$hand';
+
   void _onState(StateMsg s) {
     final cur = state.match;
     final matchNo = state.room?.matchNo ?? cur?.matchNo ?? 0;
@@ -812,6 +973,18 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
       if (e.kind == RoomEventKind.handEnded) {
         handToAck = e.fields['handNumber'] as int?;
       }
+    }
+    // A resync (reconnect / resume) during the hand-end pause carries no
+    // `handEnded` event: still prompt for the result unless this seat has
+    // acknowledged it (server `handAck`, or our own ack of this hand).
+    final paused = s.pauseUntil != null ? s.view.lastHandResult : null;
+    if (handToAck == null && paused != null) {
+      final hand = s.handAck?.hand ?? paused.handNumber;
+      final me = state.mySeat;
+      final serverSaysAcked =
+          me != null && (s.handAck?.acked.contains(me) ?? false);
+      final key = '${s.roomId}:$matchNo:$hand';
+      if (!serverSaysAcked && _ackedHandKey != key) handToAck = hand;
     }
     if (next.matchOver) handToAck = null;
     _set(state.copyWith(match: () => next, handToAck: () => handToAck));
@@ -891,6 +1064,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
         resuming: false,
         collecting: false,
         handToAck: () => null,
+        hostChange: () => null,
       ),
     );
     if (clearSaved) {

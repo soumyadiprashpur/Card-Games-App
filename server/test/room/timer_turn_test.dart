@@ -80,6 +80,7 @@ void main() {
       expect(st.turnDeadline,
           h.clock.nowMs() + timeoutNow(h).inMilliseconds);
       expect(policyOf(h).turnDeadlineMs(), st.turnDeadline);
+      expect(st.turnLimitMs, timeoutNow(h).inMilliseconds);
 
       h.clock.advance(timeoutNow(h) - const Duration(milliseconds: 1));
       await h.idle();

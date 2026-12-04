@@ -12,11 +12,18 @@ import '../../online/online_providers.dart';
 import '../../online/online_room_controller.dart';
 import '../../online/protocol.dart';
 import '../../online/room_socket.dart';
+import '../../table/online_table_source.dart'
+    show matchKey, matchResultDoneProvider;
 import 'friends_providers.dart';
 
 /// Where the room screens should be for [s], or null to stay. [onTable] is
-/// the current route.
-String? roomRouteFor(OnlineRoomState s, {required bool onTable}) {
+/// the current route. [resultDone] is the match (`matchKey`) whose final
+/// result this player has finished with (Rematch or Back to lobby).
+String? roomRouteFor(
+  OnlineRoomState s, {
+  required bool onTable,
+  String? resultDone,
+}) {
   final room = s.room;
   if (room == null) return null;
   final lobby = '/room/${room.code}';
@@ -24,11 +31,13 @@ String? roomRouteFor(OnlineRoomState s, {required bool onTable}) {
   if (room.status == RoomStatus.playing) return onTable ? null : table;
   if (room.status != RoomStatus.lobby || !onTable) return null;
   // Lobby status while on the table: the match ended. Stay on its result
-  // until this player votes for a rematch (ready) or the match is gone.
+  // until this player votes for a rematch or (the host) goes back to the
+  // lobby. Seats' `ready` flags are not used for this: a server may leave
+  // every seat ready after the match, which would skip the result.
   final m = s.match;
-  final mine = s.mySeat;
-  final ready = mine != null && room.seats[mine].ready;
-  if (m == null || (m.matchOver && ready)) return lobby;
+  if (m == null) return lobby;
+  if (m.matchOver && resultDone == matchKey(m)) return lobby;
+  // A lobby snapshot racing ahead of the final state: stay.
   return null;
 }
 
@@ -103,7 +112,11 @@ class _RoomGuardState extends ConsumerState<RoomGuard> {
     final room = s.room;
     if (room == null) return;
     ref.read(rejoinCodeProvider.notifier).set(room.code);
-    var next = roomRouteFor(s, onTable: widget.onTable);
+    var next = roomRouteFor(
+      s,
+      onTable: widget.onTable,
+      resultDone: ref.read(matchResultDoneProvider),
+    );
     if (next == null && room.code != widget.code) {
       next = widget.onTable ? '/room/${room.code}/table' : '/room/${room.code}';
     }
@@ -122,6 +135,10 @@ class _RoomGuardState extends ConsumerState<RoomGuard> {
   @override
   Widget build(BuildContext context) {
     ref.listen<OnlineRoomState>(onlineRoomProvider, (_, next) => _react(next));
+    ref.listen<String?>(
+      matchResultDoneProvider,
+      (_, _) => _react(ref.read(onlineRoomProvider)),
+    );
     return widget.child;
   }
 }

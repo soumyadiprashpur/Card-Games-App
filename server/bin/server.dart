@@ -6,7 +6,9 @@
 /// BIND_ADDRESS (default 0.0.0.0; 127.0.0.1 behind Caddy on the same VM),
 /// TRUST_PROXY=1 (take the client IP from X-Forwarded-For; set it when the
 /// server runs behind Caddy in Docker, where the proxy is not loopback),
-/// LOG_DEBUG=1.
+/// LIMIT_LOOPBACK=1 (apply the per-IP limits to 127.0.0.1 even with
+/// AUTH_MODE=dev; by default local dev clients, e.g. an emulator via
+/// 10.0.2.2, are exempt), LOG_DEBUG=1.
 library;
 
 import 'dart:async';
@@ -14,6 +16,7 @@ import 'dart:io';
 
 import 'package:cardgame_server/src/config.dart';
 import 'package:cardgame_server/src/store/room_store.dart';
+import 'package:cardgame_server/src/net/rate_limit.dart';
 import 'package:cardgame_server/src/net/server_app.dart';
 import 'package:cardgame_server/src/net/ws_handler.dart';
 
@@ -45,6 +48,7 @@ Future<void> main() async {
     logger: logger,
     env: env,
     trustProxy: env['TRUST_PROXY'] == '1',
+    limits: NetLimits(limitLoopbackInDev: env['LIMIT_LOOPBACK'] == '1'),
     address: env['BIND_ADDRESS'] ?? InternetAddress.anyIPv4,
   );
 

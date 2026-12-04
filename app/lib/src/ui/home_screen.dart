@@ -134,15 +134,28 @@ class HomeScreen extends ConsumerWidget {
       ),
     ];
     final actions = <Widget>[
-      if (session.resumable) ...[
+      // An online room still in play comes first: its turn timers keep
+      // running (a bot takes the seat) while the player is away.
+      if (rejoin != null) ...[
         FilledButton.icon(
+          key: const ValueKey('rejoin-room'),
+          icon: const Icon(Icons.replay),
+          label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
+          onPressed: () => context.go('/room/$rejoin'),
+        ),
+        SizedBox(height: short ? 8 : 12),
+      ],
+      if (session.resumable) ...[
+        (rejoin != null ? OutlinedButton.icon : FilledButton.icon)(
           icon: const Icon(Icons.play_arrow),
           label: const Text('Continue match'),
           onPressed: session.busy ? null : () => context.go('/table'),
         ),
         const SizedBox(height: 12),
       ],
-      (session.resumable ? OutlinedButton.icon : FilledButton.icon)(
+      (session.resumable || rejoin != null
+          ? OutlinedButton.icon
+          : FilledButton.icon)(
         icon: const Icon(Icons.add),
         label: const Text('New match vs bots'),
         onPressed: session.busy ? null : () => _newMatch(context, ref),
@@ -159,15 +172,6 @@ class HomeScreen extends ConsumerWidget {
         label: const Text('Play with friends'),
         onPressed: () => _playWithFriends(context, ref),
       ),
-      if (rejoin != null) ...[
-        SizedBox(height: short ? 8 : 12),
-        OutlinedButton.icon(
-          key: const ValueKey('rejoin-room'),
-          icon: const Icon(Icons.replay),
-          label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
-          onPressed: () => context.go('/room/$rejoin'),
-        ),
-      ],
     ];
     final links = <Widget>[
       Wrap(
@@ -207,7 +211,11 @@ class HomeScreen extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         // The links sit under the title, so the buttons
                         // column still fits a short screen without scrolling.
-                        children: [...title, const SizedBox(height: 4), ...links],
+                        children: [
+                          ...title,
+                          const SizedBox(height: 4),
+                          ...links,
+                        ],
                       ),
                     ),
                     const SizedBox(width: 24),

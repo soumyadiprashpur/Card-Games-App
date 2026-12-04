@@ -1,5 +1,11 @@
 // OnlineRoomController + RoomSocket against the real game server running in
 // process (server/ package via dev_dependency, dev auth, loopback port).
+//
+// Full matches over real sockets: allow for a loaded machine (the default
+// 30 s per test is too tight when the whole suite runs in parallel).
+@Timeout(Duration(minutes: 2))
+library;
+
 import 'dart:convert';
 
 import 'package:cardgame_server/cardgame_server.dart' as srv;
@@ -74,6 +80,12 @@ void main() {
     // The room is saved for resume after an app kill.
     expect(host.store.activeRoom?.roomCode, code);
     expect(host.store.activeRoom?.roomId, s.room!.roomId);
+    // Room lifetime: a new room closes at its age cap (12 h by default).
+    final closes = s.roomClosesAtLocal!;
+    final in12h = DateTime.now().add(const Duration(hours: 12));
+    expect((closes - in12h.millisecondsSinceEpoch).abs(), lessThan(60000));
+    expect(s.room!.closesBecause, 'expired');
+    expect(s.room!.idleClosesAt, isNull);
 
     expect(await host.ctrl.setBots(BotDifficulty.hard), isNull);
     expect(host.state.room!.botDifficulty, BotDifficulty.hard);
@@ -94,7 +106,22 @@ void main() {
 
     // Rematch: a new match in the same room (versions restart).
     final firstRoom = s.room!.roomId;
-    await host.until((s) => s.room?.status == RoomStatus.lobby);
+    s = await host.until((s) => s.room?.status == RoomStatus.lobby);
+    // The result stays up until I vote for a rematch (the host too).
+    expect(s.awaitingRematchVote, isTrue);
+    expect(s.myReady, isFalse);
+    expect(s.rematchVotes, (0, 1));
+    expect(await host.ctrl.rematch(), isNull);
+    s = await host.until((s) => s.myReady);
+    expect(s.awaitingRematchVote, isFalse);
+    expect(s.rematchVotes, (1, 1));
+    // A post-match lobby closes when idle (15 min by default).
+    expect(s.room!.idleClosesAt, isNotNull);
+    expect(s.room!.closesBecause, 'idle');
+    expect(
+      s.roomClosesAtLocal! - DateTime.now().millisecondsSinceEpoch,
+      inInclusiveRange(14 * 60000, 15 * 60000 + 5000),
+    );
     expect(await host.ctrl.start(), isNull);
     s = await host.until(
       (s) => s.match != null && !s.match!.matchOver,
@@ -211,6 +238,10 @@ void main() {
       () async {
     final host = await startedSolo('resend1');
     final s = await myTurn(host);
+    // The turn ring gets its full length with the deadline.
+    expect(s.turnDeadlineLocal, isNotNull);
+    expect(s.turnLimit, isNotNull);
+    expect(s.turnLimit!.inSeconds, inInclusiveRange(30, 45));
     final sentIds = <String>[];
     var dropped = false;
     host.socket.debugOutbound = (m) {
@@ -245,8 +276,19 @@ void main() {
     final host = await startedSolo('recon1');
     final s = await myTurn(host);
     final v0 = s.match!.stateVersion;
-    // The server's answers are lost (dead downstream).
-    host.socket.debugDropInbound = (m) => m is! WelcomeMsg;
+    // The server's answers are lost (dead downstream) until the reconnect's
+    // `welcome`. Dropping everything until then (not just until the sever)
+    // keeps a bot move or timeout `state` that the server sends after our
+    // move from clearing `pending` before the reconnect, which would leave
+    // nothing to resend.
+    var downstreamDead = true;
+    host.socket.debugDropInbound = (m) {
+      if (m is WelcomeMsg) {
+        downstreamDead = false;
+        return false;
+      }
+      return downstreamDead;
+    };
     final ids = <String>[];
     host.socket.debugOutbound = (m) {
       if (m is ActionMsg) ids.add(m.actionId);
@@ -258,7 +300,6 @@ void main() {
     await waitFor(() => resultsFor('recon1', actionId).isNotEmpty);
     expect(host.state.pending, isNotNull);
     // Now the network drops; the client reconnects and resends.
-    host.socket.debugDropInbound = null;
     server.proxy.severAll();
     await host.until((s) => s.connection == ConnectionStatus.reconnecting);
     expect(host.state.inputLocked, isTrue);
@@ -448,5 +489,124 @@ void main() {
       expect(versions[i], versions[i - 1] + 1);
     }
     expect(host.state.match!.stateVersion, greaterThan(heldVersion));
+  });
+
+  test('the host leaves the lobby: everyone hears who the new host is',
+      () async {
+    final host = client('hc-host', name: 'Rahul');
+    final priya = client('hc-priya', name: 'Priya');
+    final amit = client('hc-amit', name: 'Amit');
+    final code = await createRoom(host);
+    expect(await priya.ctrl.joinRoom(code), isNull);
+    expect(await amit.ctrl.joinRoom(code), isNull);
+    await host.until((s) => s.room!.humanCount == 3);
+    expect(host.state.hostChange, isNull);
+
+    expect(await host.ctrl.leave(), isNull);
+    final p = await priya.until((s) => s.hostChange != null && s.isHost);
+    expect(p.hostChange!.youAreHost, isTrue);
+    expect(p.hostChange!.previousName, 'Rahul');
+    expect(p.hostChange!.reason, 'left');
+    expect(p.hostChange!.message, 'Rahul left. You are now the host.');
+    final a = await amit.until(
+      (s) => s.hostChange != null && s.room!.hostSeat == p.mySeat,
+    );
+    expect(a.hostChange!.youAreHost, isFalse);
+    expect(a.hostChange!.message, 'Rahul left. Priya is now the host.');
+    amit.ctrl.clearHostChange();
+    expect(amit.state.hostChange, isNull);
+  });
+
+  test('hand pause: ack counts, and a resume during the pause still shows '
+      'the result', () async {
+    await server.restart(
+      config: const srv.ServerConfig(
+        botDelay: Duration(milliseconds: 2),
+        botJitter: Duration.zero,
+        trickHold: Duration(milliseconds: 1),
+        revealPause: Duration(milliseconds: 1),
+        handPause: Duration(seconds: 60),
+      ),
+    );
+    final store = MemoryOnlineStore(
+      identity: const OnlineIdentity(uid: 'ha-guest', displayName: 'Priya'),
+    );
+    final host = client('ha-host', name: 'Rahul');
+    final guest = client('ha-guest', store: store);
+    final code = await createRoom(host);
+    expect(await guest.ctrl.connect(), isNull);
+    expect(await guest.ctrl.joinRoom(code), isNull);
+    final g = guest.state.mySeat!;
+    expect(await guest.ctrl.setReady(true), isNull);
+    await host.until((s) => s.room!.seats[g].ready);
+    expect(await host.ctrl.start(), isNull);
+    bool handOver(OnlineRoomState s) => s.handToAck != null;
+    await Future.wait([
+      host.autoplay(stop: handOver),
+      guest.autoplay(stop: handOver),
+    ]);
+    final hand = host.state.handToAck!;
+    expect(guest.state.handToAck, hand);
+    var hs = await host.until((s) => s.handAck != null);
+    expect(hs.handAck!.hand, hand);
+    expect(hs.handAck!.acked, isEmpty);
+    expect(hs.handAck!.needed, [0, g]..sort());
+
+    // The guest's app dies during the pause and comes back: the resync
+    // has no handEnded event, yet the result is still prompted.
+    clients.remove(guest);
+    await guest.dispose();
+    await host.until((s) => s.handAck?.needed.length == 1);
+    final again = client('ha-guest', store: store);
+    expect(await again.ctrl.connect(), isNull);
+    final gs = await again.until(
+      (s) => s.match != null && s.handToAck != null,
+      what: 'result prompted after resume',
+    );
+    expect(gs.handToAck, hand);
+    expect(gs.handAck!.acked, isEmpty);
+    await host.until((s) => s.handAck?.needed.length == 2);
+
+    // "Ready 1/2" for everyone once the host continues.
+    host.ctrl.ackHand();
+    final seen = await again.until((s) => s.handAck?.acked.length == 1);
+    expect(seen.handAck!.acked, [0]);
+    expect(seen.handToAck, hand); // still mine to acknowledge
+    expect(host.state.handToAck, isNull); // not prompted again
+    again.ctrl.ackHand();
+    await host.until((s) => s.match!.pauseUntil == null, what: 'pause over');
+    expect(host.state.handAck, isNull);
+    expect(host.state.handToAck, isNull);
+  });
+
+  test('reconnect attempts count up while the server is unreachable',
+      () async {
+    final host = client('att1');
+    await createRoom(host);
+    final attempts = <int>[];
+    final sub = host.socket.attemptChanges.listen(attempts.add);
+    final port = server.proxy.targetPort;
+    server.proxy.targetPort = 1; // Nothing listens there.
+    server.proxy.severAll();
+    final s = await host.until(
+      (s) => s.reconnectAttempt >= 3,
+      what: 'three attempts',
+    );
+    expect(s.connection, ConnectionStatus.reconnecting);
+    expect(s.nextRetryAt, isNotNull);
+    // Nothing answers: "can't reach the server", and no seat reads as
+    // connected while we are the ones offline.
+    expect(s.serverUnreachable, isTrue);
+    expect(s.seatsConnectionKnown, isFalse);
+    expect(s.connected, [false, false, false, false]);
+    expect(attempts.take(3), [1, 2, 3]);
+    server.proxy.targetPort = port;
+    final back = await host.until((s) => s.online, what: 'back online');
+    expect(back.reconnectAttempt, 0);
+    expect(back.nextRetryAt, isNull);
+    expect(back.serverUnreachable, isFalse);
+    expect(back.connected[0], isTrue);
+    expect(attempts.last, 0);
+    await sub.cancel();
   });
 }

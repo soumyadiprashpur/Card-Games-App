@@ -101,33 +101,72 @@ class _MatchPointLine extends StatelessWidget {
 }
 
 /// "Hand 3 · Easy bots", optionally with the match-point warning below.
+/// [canSplit]: where the whole line doesn't fit (a narrow landscape
+/// header with "Room 506 314"), the subtitle goes on its own line rather
+/// than being cut.
 class _HandLine extends StatelessWidget {
-  const _HandLine({required this.ctx, this.withWarning = true});
+  const _HandLine({
+    required this.ctx,
+    this.withWarning = true,
+    this.canSplit = false,
+  });
   final TableCtx ctx;
   final bool withWarning;
+  final bool canSplit;
+
+  static const _style = TextStyle(
+    color: Royal.textSoft,
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+  );
+
+  static Text _text(String s) => Text(
+    s,
+    textAlign: TextAlign.center,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: _style,
+  );
 
   @override
   Widget build(BuildContext context) {
     final v = ctx.view;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _withConnection(
-          Text(
-            'Hand ${v.handNumber} · ${ctx.model.subtitle}',
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Royal.textSoft,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
+    final status = ctx.online?.connection;
+    final hand = 'Hand ${v.handNumber}';
+    final subtitle = ctx.model.subtitle;
+    final full = subtitle.isEmpty ? hand : '$hand · $subtitle';
+    final warning = withWarning ? _MatchPointLine(ctx: ctx) : null;
+    if (!canSplit || subtitle.isEmpty) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [_withConnection(_text(full), status), ?warning],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: full,
+            style: DefaultTextStyle.of(context).style.merge(_style),
           ),
-          ctx.online?.connection,
-        ),
-        if (withWarning) _MatchPointLine(ctx: ctx),
-      ],
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        // The connection dot and its gap take 13.
+        final fits = tp.width + (status == null ? 0 : 13) <= box.maxWidth;
+        tp.dispose();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: fits
+              ? [_withConnection(_text(full), status), ?warning]
+              : [
+                  _withConnection(_text(hand), status),
+                  _text(subtitle),
+                  ?warning,
+                ],
+        );
+      },
     );
   }
 }
@@ -306,7 +345,7 @@ class TableScoreBar extends StatelessWidget {
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: compact ? 136 : 150),
-            child: _HandLine(ctx: ctx),
+            child: _HandLine(ctx: ctx, canSplit: true),
           ),
           const SizedBox(width: 8),
           _TeamPoints(

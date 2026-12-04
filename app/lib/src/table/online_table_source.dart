@@ -17,7 +17,8 @@ import '../game/providers.dart' show trickCollectionDuration;
 import '../online/online_room_controller.dart';
 import '../online/protocol.dart';
 import '../online/room_socket.dart' as net;
-import '../ui/table_ctx.dart' show SeatReclaimer, trickCollectedProvider;
+import '../ui/table_ctx.dart'
+    show MatchResultExits, SeatReclaimer, trickCollectedProvider;
 import 'table_source.dart';
 
 /// The online table's model, from [onlineRoomProvider].
@@ -30,7 +31,28 @@ final onlineMatchCommandsProvider = Provider<MatchCommands>(
   (ref) => OnlineMatchCommands(
     () => ref.read(onlineRoomProvider.notifier),
     () => ref.read(onlineRoomProvider),
+    onResultDone: (key) => ref.read(matchResultDoneProvider.notifier).set(key),
   ),
+);
+
+/// Identifies one match of a room: `roomId:matchNo`.
+String matchKey(OnlineMatch m) => '${m.roomId}:${m.matchNo}';
+
+/// The match ([matchKey]) whose final result this player is done with: they
+/// voted Rematch or (the host) went back to the lobby. Until then the table
+/// keeps showing the result, whatever the seats' `ready` flags say (a
+/// server may leave every seat ready after the match).
+class MatchResultDone extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? key) {
+    if (state != key) state = key;
+  }
+}
+
+final matchResultDoneProvider = NotifierProvider<MatchResultDone, String?>(
+  MatchResultDone.new,
 );
 
 /// An RTT at or above this shows "Slow connection" (app.md §3.1).
@@ -167,11 +189,22 @@ TableModel onlineTableModel(OnlineRoomState s) {
 }
 
 /// The table's commands, sent to the room controller.
-class OnlineMatchCommands implements MatchCommands, SeatReclaimer {
-  OnlineMatchCommands(this._controller, this._state);
+class OnlineMatchCommands
+    implements MatchCommands, SeatReclaimer, MatchResultExits {
+  OnlineMatchCommands(this._controller, this._state, {this.onResultDone});
 
   final OnlineRoomController Function() _controller;
   final OnlineRoomState Function() _state;
+
+  /// Called with the finished match's [matchKey] when this player is done
+  /// with its result (Rematch, Back to lobby): the room screens then move
+  /// to the lobby.
+  final void Function(String key)? onResultDone;
+
+  void _resultDone() {
+    final m = _state().match;
+    if (m != null && m.matchOver) onResultDone?.call(matchKey(m));
+  }
 
   @override
   Future<String?> play(Move move) => _controller().play(move);
@@ -197,7 +230,16 @@ class OnlineMatchCommands implements MatchCommands, SeatReclaimer {
   @override
   Future<void> playAgain() async {
     await _controller().rematch();
+    _resultDone();
   }
+
+  @override
+  bool get canReturnToLobby => _state().isHost;
+
+  /// The host leaves the result for the lobby (to change seats or bots, or
+  /// start) without voting.
+  @override
+  void backToLobby(BuildContext context) => _resultDone();
 
   @override
   Future<String?> reclaimSeat() => _controller().reclaimSeat();

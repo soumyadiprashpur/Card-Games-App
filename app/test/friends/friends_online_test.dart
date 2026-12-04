@@ -18,8 +18,18 @@ import '../online/support/local_server.dart';
 import '../test_helpers.dart';
 import 'friends_support.dart';
 
+// Timing: the app runs in the widget test's fake time, while the server,
+// the sockets and the friend's client run in real time. Fake time only moves
+// when the test pumps, so every app-side timeout below (request, connect,
+// hello, heartbeat) is far longer than the fake time the waits can add up
+// to, and the waits are bounded by real time instead of a pump count. A slow
+// machine then only makes the test slower, never makes a fake timer fire
+// before the real server could answer.
+const _realBudget = Duration(seconds: 60);
+
 void main() {
-  testWidgets('create, a friend joins by code, start: the table opens', (
+  testWidgets('create, a friend joins by code, start: the table opens', timeout:
+      const Timeout(Duration(minutes: 3)), (
     tester,
   ) async {
     final server = (await tester.runAsync(LocalServer.start))!;
@@ -36,8 +46,8 @@ void main() {
           onlineTimingsProvider.overrideWithValue(
             const OnlineTimings(
               resendAfter: Duration(milliseconds: 400),
-              requestTimeout: Duration(seconds: 5),
-              connectTimeout: Duration(seconds: 5),
+              requestTimeout: Duration(minutes: 2),
+              connectTimeout: Duration(minutes: 2),
             ),
           ),
           roomSocketFactoryProvider.overrideWith(
@@ -51,7 +61,8 @@ void main() {
                 initial: Duration(milliseconds: 40),
                 max: Duration(milliseconds: 300),
               ),
-              pingInterval: const Duration(seconds: 2),
+              helloTimeout: const Duration(minutes: 2),
+              pingInterval: const Duration(minutes: 2),
             ),
           ),
           inviteSharerProvider.overrideWithValue((_, _) async {}),
@@ -65,13 +76,15 @@ void main() {
       tester.element(find.byType(Scaffold).first),
     ).read(onlineRoomProvider);
 
+    // Lets real I/O through, then pumps a frame with a tiny fake step.
     Future<void> pumpUntil(bool Function() done, String what) async {
-      for (var i = 0; i < 600; i++) {
+      final watch = Stopwatch()..start();
+      while (watch.elapsed < _realBudget) {
         if (done()) return;
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
-        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump(const Duration(milliseconds: 1));
       }
       fail('Timed out waiting for $what (${app().connection}, '
           'room ${app().room?.status}, at ${locationOf(tester)})');
@@ -105,6 +118,10 @@ void main() {
       server,
       uid: 'friend-priya',
       name: 'Priya',
+      timings: const OnlineTimings(
+        requestTimeout: Duration(seconds: 30),
+        connectTimeout: Duration(seconds: 30),
+      ),
     );
     await tester.runAsync(() async {
       expect(await friend.ctrl.connect(), isNull);

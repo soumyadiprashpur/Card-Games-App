@@ -210,6 +210,17 @@ void main() {
       expect(a.room.seatOf('u0'), isNotNull);
       final info = lastOf<RoomMsg>(cs[2]).info;
       expect(info.hostPlayerId, a.room.seats[a.room.seatOf('u1')!].playerId);
+      // Everyone connected is told, right before that room message.
+      for (final c in [cs[1], cs[2]]) {
+        final hc = lastOf<HostChanged>(c);
+        expect(hc.reason, 'disconnected');
+        expect(hc.playerId, info.hostPlayerId);
+        expect(hc.previousPlayerId, a.room.seats[a.room.seatOf('u0')!].playerId);
+        expect(hc.previousName, a.room.seats[a.room.seatOf('u0')!].name);
+        expect(hc.name, a.room.seats[a.room.seatOf('u1')!].name);
+        final all = c.outbox.messages;
+        expect(all.indexOf(hc), lessThan(all.lastIndexOf(lastOf<RoomMsg>(c))));
+      }
       // The new host can start (u0 is not connected, so not yet: not_ready).
       await cs[1].send(const Start(rid: 's'));
       expect(lastError(cs[1]).code, ErrorCode.notReady);

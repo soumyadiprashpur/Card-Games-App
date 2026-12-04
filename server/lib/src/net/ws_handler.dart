@@ -139,7 +139,7 @@ class WsEndpoint {
       conn.close(WsClose.tryAgainLater, 'server_full');
       return;
     }
-    final wait = shared.socketsByIp.hit(ip);
+    final wait = ipLimited(ip) ? shared.socketsByIp.hit(ip) : null;
     if (wait != null) {
       logger.warn('rate_limited', {'what': 'socket', 'ip': ip});
       conn.send(ErrorMsg(
@@ -190,6 +190,15 @@ class WsEndpoint {
   }
 
   void markDraining() => _draining = true;
+
+  /// Whether the per-IP limits apply to [ip] (see
+  /// [NetLimits.limitLoopbackInDev]).
+  bool ipLimited(String ip) {
+    if (limits.limitLoopbackInDev || config.authMode != AuthMode.dev) {
+      return true;
+    }
+    return !(InternetAddress.tryParse(ip)?.isLoopback ?? false);
+  }
 }
 
 /// One socket: owns its [ClientSession], timers and per-connection limits.
@@ -356,11 +365,12 @@ class ConnectionHandler {
         return s.creates.hit(uid);
       case JoinRoom() when uid != null:
         final a = s.failedJoins.retryAfter('uid:$uid');
-        final b = s.failedJoins.retryAfter('ip:$ip');
+        final perIp = endpoint.ipLimited(ip);
+        final b = perIp ? s.failedJoins.retryAfter('ip:$ip') : null;
         if (a != null || b != null) {
           return a == null ? b : (b == null ? a : (a > b ? a : b));
         }
-        return s.joinsByUid.hit(uid) ?? s.joinsByIp.hit(ip);
+        return s.joinsByUid.hit(uid) ?? (perIp ? s.joinsByIp.hit(ip) : null);
       default:
         return null;
     }
@@ -391,7 +401,7 @@ class ConnectionHandler {
         final s = endpoint.shared;
         if (uid != null && _joinFailed) {
           s.failedJoins.failure('uid:$uid');
-          s.failedJoins.failure('ip:$ip');
+          if (endpoint.ipLimited(ip)) s.failedJoins.failure('ip:$ip');
           _log.info('join_failed', {'conn': conn.id});
         } else if (uid != null && _joinOk) {
           s.failedJoins.success('uid:$uid');

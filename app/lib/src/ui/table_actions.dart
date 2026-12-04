@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 
 import '../table/table_source.dart';
 import 'last_trick.dart';
+import 'seat_plate.dart' show TurnDeadlineRing;
 import 'table_ctx.dart';
 import 'table_text.dart';
 import 'theme.dart';
@@ -69,11 +70,27 @@ String turnPrompt(
   return "You can't follow ${suitName(led)}: play any card$pair";
 }
 
-/// What another seat is doing ("West is playing…").
+/// What another seat is doing ("West is playing…"). When it is my seat's
+/// turn but I can't act (online: a bot is playing for me, the connection
+/// is down, or my move is on its way), it says that instead.
 String waitingText(TableCtx ctx) {
   final v = ctx.view;
   final t = v.turn;
   if (t == null) return '';
+  if (t == ctx.human) {
+    if (v.phase == Phase.matchEnd) return '';
+    final online = ctx.online;
+    if (online != null && online.seat(t).botControlled) {
+      return 'A bot is playing for you…';
+    }
+    final link = online?.connection;
+    if (link == ConnectionStatus.reconnecting ||
+        link == ConnectionStatus.offline) {
+      return 'Waiting to reconnect…';
+    }
+    if (ctx.busy) return 'Sending your move…';
+    return 'Your turn…';
+  }
   final who = ctx.name(t);
   return switch (v.phase) {
     Phase.auction => '$who is bidding…',
@@ -149,7 +166,7 @@ class StatusLine extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   if (ctx.myTurn) ...[
-                    const Flexible(child: _YourTurnLabel(compact: false)),
+                    Flexible(child: _yourTurn(ctx, compact: false)),
                     const SizedBox(width: 10),
                   ],
                   if (trickCount != null) Flexible(child: trickCount),
@@ -179,7 +196,7 @@ class StatusLine extends StatelessWidget {
         crossAxisAlignment: cross,
         children: [
           if (compact) ?trickCount,
-          _YourTurnLabel(compact: compact),
+          _yourTurn(ctx, compact: compact),
           Text(
             turnPrompt(ctx, compact: compact, doubleHere: doubleHere),
             textAlign: align,
@@ -219,7 +236,7 @@ Widget _tight(TableCtx ctx) {
         children: [
           Flexible(
             child: ctx.myTurn
-                ? const _YourTurnLabel(compact: true)
+                ? _yourTurn(ctx, compact: true, tight: true)
                 : Text(
                     waiting,
                     maxLines: 1,
@@ -250,6 +267,36 @@ Widget _tight(TableCtx ctx) {
             height: 1.2,
           ),
         ),
+    ],
+  );
+}
+
+/// "YOUR TURN", followed online by my turn countdown (a ring with the
+/// seconds left, red for the last 5 s) when the server set a deadline.
+/// [tight]: the short landscape rail, where the ring stays within the
+/// label's line height.
+Widget _yourTurn(TableCtx ctx, {required bool compact, bool tight = false}) {
+  final online = ctx.online;
+  final deadline = online?.turnDeadline;
+  final text = _YourTurnLabel(compact: compact);
+  if (deadline == null) return text;
+  final d = tight ? 18.0 : (compact ? 20.0 : 24.0);
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(child: text),
+      SizedBox(width: compact ? 6 : 8),
+      SizedBox(
+        key: const ValueKey('my-turn-countdown'),
+        width: d,
+        height: d,
+        child: TurnDeadlineRing(
+          deadline: deadline,
+          limit: online?.turnLimit,
+          showSeconds: true,
+          strokeWidth: compact ? 2 : 3,
+        ),
+      ),
     ],
   );
 }

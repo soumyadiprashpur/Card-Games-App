@@ -371,7 +371,8 @@ void main() {
           limits: const NetLimits(
               metricsInterval: Duration.zero,
               failedJoinsBeforeLockout: 2,
-              lockoutBase: Duration(milliseconds: 400)));
+              lockoutBase: Duration(milliseconds: 400),
+              limitLoopbackInDev: true));
       final c = await authed('ned');
       for (var i = 0; i < 2; i++) {
         c.send(JoinRoom(rid: 'j$i', code: '00000$i'));
@@ -404,7 +405,8 @@ void main() {
           limits: const NetLimits(
               metricsInterval: Duration.zero,
               joinsPerIpPerMinute: 3,
-              failedJoinsBeforeLockout: 100));
+              failedJoinsBeforeLockout: 100,
+              limitLoopbackInDev: true));
       final c = await authed('pam');
       final d = await authed('quin');
       final codes = <ErrorCode>[];
@@ -422,7 +424,8 @@ void main() {
     test('new sockets per IP per minute → 4008', () async {
       ts = await TestServer.start(
           limits: const NetLimits(
-              metricsInterval: Duration.zero, newSocketsPerIpPerMinute: 2));
+              metricsInterval: Duration.zero, newSocketsPerIpPerMinute: 2,
+              limitLoopbackInDev: true));
       final a = await WsClient.connect(ts.wsUri);
       final b = await WsClient.connect(ts.wsUri);
       final c = await WsClient.connect(ts.wsUri);
@@ -431,6 +434,26 @@ void main() {
       expect(a.isDone || b.isDone, isFalse);
       await a.close();
       await b.close();
+    });
+
+    test('dev mode: loopback peers skip the per-IP limits', () async {
+      ts = await TestServer.start(
+          limits: const NetLimits(
+              metricsInterval: Duration.zero,
+              newSocketsPerIpPerMinute: 2,
+              joinsPerIpPerMinute: 1,
+              failedJoinsBeforeLockout: 100));
+      final a = await WsClient.connect(ts.wsUri);
+      final b = await WsClient.connect(ts.wsUri);
+      final c = await authed('ula'); // a third socket from 127.0.0.1
+      for (var i = 0; i < 3; i++) {
+        c.send(JoinRoom(code: '66666$i'));
+        expect((await c.next<ErrorMsg>()).code, ErrorCode.roomNotFound);
+      }
+      expect(a.isDone || b.isDone || c.isDone, isFalse);
+      await a.close();
+      await b.close();
+      await c.close();
     });
 
     test('max connections → server_full + 1013', () async {

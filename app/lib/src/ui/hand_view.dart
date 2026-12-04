@@ -9,7 +9,8 @@ import 'table_ctx.dart';
 
 /// The human's cards.
 ///
-/// Portrait: more than 4 cards in two rows of 4, otherwise one big row.
+/// Portrait: one row when the cards fit at [HandView.minOneRowCard] or
+/// more, otherwise two even rows (4 across at most).
 /// Landscape: one overlapping fan. Playable cards are raised and the others
 /// dimmed, only while a card must be chosen. The face-down 7th card lives
 /// in the TRUMP slot (and joins the hand only when it is the last card).
@@ -30,6 +31,10 @@ class HandView extends ConsumerWidget {
   final double maxCardWidth;
 
   static const _gap = 8.0;
+
+  /// The smallest portrait card width at which a hand of more than 4
+  /// cards is laid out in one row.
+  static const minOneRowCard = 58.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -91,7 +96,16 @@ class HandView extends ConsumerWidget {
             ),
           );
         }
-        final w = math.min(maxCardWidth, (box.maxWidth - 3 * _gap) / 4);
+        final n = hand.length;
+        // One row when every card fits at a readable size (5 cards on a
+        // 360-wide phone), else two rows sized for 4 across, split evenly
+        // (5 → 3 + 2, never 4 + 1).
+        final fourWide = math.min(maxCardWidth, (box.maxWidth - 3 * _gap) / 4);
+        final oneRow = n <= 4
+            ? fourWide
+            : math.min(maxCardWidth, (box.maxWidth - (n - 1) * _gap) / n);
+        final single = n <= 4 || oneRow >= minOneRowCard;
+        final w = single ? oneRow : fourWide;
         Widget row(List<Card> cs) => Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Row(
@@ -106,10 +120,11 @@ class HandView extends ConsumerWidget {
           ),
         );
         if (hand.isEmpty) return SizedBox(height: w * 1.4 + 8);
-        if (hand.length <= 4) return row(hand);
+        if (single) return row(hand);
+        final top = (n + 1) ~/ 2;
         return Column(
           mainAxisSize: MainAxisSize.min,
-          children: [row(hand.sublist(0, 4)), row(hand.sublist(4))],
+          children: [row(hand.sublist(0, top)), row(hand.sublist(top))],
         );
       },
     );

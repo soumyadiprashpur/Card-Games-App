@@ -207,6 +207,7 @@ class RoomActor implements RoomControl {
         _broadcastRoom();
         if (seat != null) policy.onConnectionChanged(seat, false);
         _checkGate();
+        if (_gate != null) _broadcastHandAck();
         _scheduleBot();
       });
 
@@ -378,9 +379,33 @@ class RoomActor implements RoomControl {
           return;
         }
         if (next.hostUid == _room.hostUid) return;
+        final before = _room;
         if (await _commitAndNotify(next) != _CommitOutcome.ok) return;
+        _sendHostChanged(before, 'disconnected');
         _broadcastRoom();
       });
+
+  /// `hostChanged` to everyone connected, if the host differs from [before].
+  void _sendHostChanged(Room before, String reason) {
+    if (before.hostUid == _room.hostUid) return;
+    Seat? seatOf(Room r, String? uid) {
+      final i = uid == null ? null : r.seatOf(uid);
+      return i == null ? null : r.seats[i];
+    }
+
+    final from = seatOf(before, before.hostUid);
+    final to = seatOf(_room, _room.hostUid);
+    final msg = HostChanged(
+      playerId: to?.playerId,
+      name: to?.name,
+      previousPlayerId: from?.playerId,
+      previousName: from?.name,
+      reason: reason,
+    );
+    for (final o in _outboxes.values) {
+      o.send(msg);
+    }
+  }
 
   @override
   Future<void> closeRoom(String reason) => _run(() async {
@@ -508,7 +533,13 @@ class RoomActor implements RoomControl {
       kind: s.kind.name,
       playerId: s.playerId,
       name: s.name,
-      ready: s.isBot || (s.isHuman && (s.ready || s.uid == _room.hostUid)),
+      // Before the first match the host counts as ready (it starts the
+      // match). After a match, `ready` is everyone's rematch vote, the
+      // host's included, so a client can keep showing the result until its
+      // player votes (the host can still start without voting).
+      ready: s.isBot ||
+          (s.isHuman &&
+              (s.ready || (s.uid == _room.hostUid && _room.matchNo == 0))),
       connected: s.isBot || isConnected(i),
       control: s.isEmpty ? 'human' : s.control.name,
       away: s.away,
@@ -530,6 +561,10 @@ class RoomActor implements RoomControl {
       seats: [for (var i = 0; i < 4; i++) _seatView(i)],
       teamWins: _room.teamWins,
       matchNo: _room.matchNo,
+      expiresAt: _room.createdAtMs + config.roomMaxAge.inMilliseconds,
+      idleClosesAt: _room.status == RoomStatus.lobby && _room.matchNo > 0
+          ? _room.updatedAtMs + config.postMatchIdleClose.inMilliseconds
+          : null,
     );
   }
 
@@ -548,6 +583,8 @@ class RoomActor implements RoomControl {
             s.turn == seat
         ? Engine.legalActions(s, seat)
         : const <Move>[];
+    final deadline = policy.turnDeadlineMs();
+    final gate = _gate;
     return StateMsg(
       re: re,
       roomId: _room.roomId,
@@ -555,11 +592,15 @@ class RoomActor implements RoomControl {
       view: Engine.viewFor(s, seat),
       legal: legal,
       turnSeat: s.turn,
-      turnDeadline: policy.turnDeadlineMs(),
-      pauseUntil: _gate?.untilMs,
+      turnDeadline: deadline,
+      pauseUntil: gate?.untilMs,
       serverNow: _now,
       canSkip: _room.status == RoomStatus.playing && Engine.canSkip(s),
       skip: policy.skipStatus(),
+      turnLimitMs: deadline == null
+          ? null
+          : config.turnTimeoutFor(s.phase.name).inMilliseconds,
+      handAck: gate == null ? null : _handAckStatus(gate),
       seats: [
         for (var i = 0; i < 4; i++)
           SeatStatus(
@@ -603,6 +644,21 @@ class RoomActor implements RoomControl {
     _broadcastState(const []);
   }
 
+  HandAckStatus _handAckStatus(_HandGate g) {
+    final needed = [
+      for (var i = 0; i < 4; i++)
+        if (isConnected(i)) i
+    ];
+    return HandAckStatus(
+      hand: g.handNumber,
+      acked: [
+        for (final i in needed)
+          if (g.acked.contains(i)) i
+      ],
+      needed: needed,
+    );
+  }
+
   void _sendState(int seat, Outbox out, {String? re}) {
     if (_room.match != null) out.send(stateFor(seat, const [], re: re));
   }
@@ -628,6 +684,7 @@ class RoomActor implements RoomControl {
       });
       policy.onConnectionChanged(seat, true);
       _scheduleBot();
+      if (_gate != null) _broadcastHandAck(except: uid);
     }
   }
 
@@ -882,9 +939,11 @@ class RoomActor implements RoomControl {
       final migrated = _withMigratedHostExcluding(next, uid);
       next = migrated;
     }
+    final before = _room;
     if (!await _commitLobby(next)) return;
     _outboxes.remove(uid);
     out.send(Left(re: msg.rid));
+    _sendHostChanged(before, 'left');
     _broadcastRoom();
     if (_room.status == RoomStatus.playing) {
       _broadcastState(const []);
@@ -937,8 +996,19 @@ class RoomActor implements RoomControl {
   void _handAck(int seat, int handNumber) {
     final g = _gate;
     if (g == null || g.handNumber != handNumber) return;
-    g.acked.add(seat);
+    if (!g.acked.add(seat)) return;
     _checkGate();
+    if (identical(_gate, g)) _broadcastHandAck();
+  }
+
+  /// The hand-pause ack count changed ("Ready 2/4"): re-send the current
+  /// `state` (same version, no commit) to every seat but [except].
+  void _broadcastHandAck({String? except}) {
+    if (_room.match == null) return;
+    _outboxes.forEach((uid, out) {
+      final seat = _room.seatOf(uid);
+      if (uid != except && seat != null) _sendState(seat, out);
+    });
   }
 
   void _checkGate() {

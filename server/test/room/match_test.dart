@@ -101,6 +101,34 @@ void main() {
       h.expectNoLeaks();
     });
 
+    test('after matchEnded, ready is a rematch vote (the host too)', () async {
+      final (h, cs) = await startedRoom(humans: 2, seed: 4);
+      final a = actorOf(h);
+      await h.run(() => matchDone(h));
+      expect(a.room.status, RoomStatus.lobby);
+      final hostSeat = a.room.hostSeat!;
+      final other = cs.firstWhere((c) => c.uid != a.room.hostUid);
+      final otherSeat = a.room.seatOf(other.uid)!;
+      for (final c in cs) {
+        final info = lastOf<RoomMsg>(c).info;
+        expect(info.seats[hostSeat].ready, isFalse,
+            reason: 'the result stays up until the host votes');
+        expect(info.seats[otherSeat].ready, isFalse);
+      }
+      // A vote shows to everyone; the host's vote too.
+      await other.send(const Ready(ready: true));
+      expect(lastOf<RoomMsg>(cs[0]).info.seats[otherSeat].ready, isTrue);
+      final host = cs.firstWhere((c) => c.uid == a.room.hostUid);
+      expect(lastOf<RoomMsg>(host).info.seats[hostSeat].ready, isFalse);
+      await host.send(const Ready(ready: true));
+      expect(lastOf<RoomMsg>(other).info.seats[hostSeat].ready, isTrue);
+      // The host may start once the others voted.
+      await host.send(const Start(rid: 'again'));
+      expect(a.room.status, RoomStatus.playing);
+      expect(a.room.matchNo, 2);
+      h.expectNoLeaks();
+    });
+
     test('4 humans with duplicate sends: nothing applied twice', () async {
       final (h, cs) = await startedRoom(humans: 4, seed: 11, resend: 0.25);
       await h.run(() => matchDone(h));
@@ -371,6 +399,11 @@ void main() {
         final st = lastOf<StateMsg>(c);
         expect(st.pauseUntil, isNotNull);
         expect(st.events.map((e) => e.kind), contains(EventKind.handEnded));
+        expect(st.handAck!.hand, stateOf(h).handNumber - 1);
+        expect(st.handAck!.acked, isEmpty);
+        expect(st.handAck!.needed, [0]);
+        expect(st.turnDeadline, isNull);
+        expect(st.turnLimitMs, isNull);
         final v = stateOf(h).stateVersion;
         h.clock.advance(h.config.botDelay * 3); // < handPause
         await h.idle();
@@ -385,6 +418,41 @@ void main() {
         return;
       }
       fail('no suitable seed');
+    });
+
+    test('hand-end pause: each ack re-sends the state with the ack count',
+        () async {
+      final (h, cs) = await startedRoom(humans: 2, seed: 5);
+      for (final c in cs) {
+        c.autoAck = false;
+      }
+      await h.run(() => stateOf(h).handNumber >= 2);
+      final a = actorOf(h);
+      expect(a.handPauseActive, isTrue);
+      final hand = stateOf(h).handNumber - 1;
+      final seats = [for (final c in cs) a.room.seatOf(c.uid)!];
+      final v = stateOf(h).stateVersion;
+      final before = cs[1].outbox.all<StateMsg>().length;
+      await cs[0].send(HandAck(handNumber: hand));
+      expect(a.handPauseActive, isTrue);
+      final st = lastOf<StateMsg>(cs[1]);
+      expect(cs[1].outbox.all<StateMsg>().length, before + 1);
+      expect(st.stateVersion, v, reason: 'no commit, same version');
+      expect(st.events, isEmpty);
+      expect(st.handAck!.hand, hand);
+      expect(st.handAck!.acked, [seats[0]]);
+      expect(st.handAck!.needed, [...seats]..sort());
+      // A second ack from the same seat changes nothing.
+      await cs[0].send(HandAck(handNumber: hand));
+      expect(cs[1].outbox.all<StateMsg>().length, before + 1);
+      // A disconnect during the pause: the count shrinks for the others.
+      await cs[1].session.connectionClosed();
+      await h.idle();
+      expect(a.handPauseActive, isFalse,
+          reason: 'everyone still connected has acked');
+      expect(lastOf<StateMsg>(cs[0]).handAck, isNull);
+      expect(lastOf<StateMsg>(cs[0]).pauseUntil, isNull);
+      h.expectNoLeaks();
     });
 
     test('hand-end pause also ends by itself after handPause', () async {

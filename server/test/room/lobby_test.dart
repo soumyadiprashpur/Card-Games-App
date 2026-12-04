@@ -343,10 +343,19 @@ void main() {
       await c.send(const Leave(rid: 'bye'));
       expect(lastOf<Left>(c).re, 'bye');
       expect(lastOf<RoomMsg>(a).info.seats[1].kind, 'empty');
+      final aliceId = lastOf<RoomMsg>(a).info.youPlayerId;
+      expect(b.outbox.all<HostChanged>(), isEmpty);
       await a.send(const Leave());
       final info = lastOf<RoomMsg>(b).info;
       expect(info.hostPlayerId, info.youPlayerId,
           reason: 'bob is the new host');
+      final hc = lastOf<HostChanged>(b);
+      expect(hc.reason, 'left');
+      expect(hc.previousPlayerId, aliceId);
+      expect(hc.playerId, info.youPlayerId);
+      expect(hc.name, info.seats[info.youSeat!].name);
+      expect(hc.previousName, isNotNull);
+      expect(a.outbox.all<HostChanged>(), isEmpty, reason: 'alice left');
       expect(await h.registry.roomIdForUid('alice'), isNull);
       // The last human leaving closes the room and frees the code.
       await b.send(const Leave());

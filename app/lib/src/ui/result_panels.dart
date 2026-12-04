@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 import '../table/table_source.dart';
 import 'six_score.dart';
 import 'suit_text.dart';
+import 'table_ctx.dart';
 import 'table_text.dart';
 import 'theme.dart';
 
@@ -136,12 +137,20 @@ class HandResultPanel extends ConsumerWidget {
         '${r.scoreChange! > 0 ? '+${r.scoreChange}' : '−${-r.scoreChange!}'}',
       );
     }
+    // Online, a bot may be playing my seat: Continue only acknowledges the
+    // result, so it stays available (and says why the table is busy).
+    final botForMe = model.online?.seat(h).botControlled ?? false;
+    final canContinue = !busy || botForMe;
+    final link = model.online?.connection;
+    final linkDown =
+        link == ConnectionStatus.reconnecting ||
+        link == ConnectionStatus.offline;
     return ResultOverlay(
       actions: [
         FilledButton(
-          onPressed: busy
-              ? null
-              : () => ref.read(matchCommandsProvider).acknowledgeHand(),
+          onPressed: canContinue
+              ? () => ref.read(matchCommandsProvider).acknowledgeHand()
+              : null,
           child: const Text('Continue'),
         ),
       ],
@@ -173,6 +182,25 @@ class HandResultPanel extends ConsumerWidget {
             ),
           for (final l in lines)
             Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
+          if (botForMe)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                "A bot is playing for you. Continue to watch, or tap I'm back "
+                'above to take over.',
+                key: ValueKey('hand-result-bot-note'),
+                style: TextStyle(color: Royal.textMuted, fontSize: 13),
+              ),
+            )
+          else if (busy && linkDown)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                "Continue comes back once you're reconnected.",
+                key: ValueKey('hand-result-busy-note'),
+                style: TextStyle(color: Royal.textMuted, fontSize: 13),
+              ),
+            ),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -220,6 +248,11 @@ class MatchResultPanel extends ConsumerWidget {
             for (var seat = 0; seat < 4; seat++)
               if (Seats.team(seat) == view.winnerTeam) labels.name(seat),
           ];
+    final commands = ref.watch(matchCommandsProvider);
+    final lobby = switch (commands) {
+      final MatchResultExits c when c.canReturnToLobby => c,
+      _ => null,
+    };
     return ResultOverlay(
       actions: [
         FilledButton(
@@ -228,6 +261,16 @@ class MatchResultPanel extends ConsumerWidget {
               : () => ref.read(matchCommandsProvider).playAgain(),
           child: Text(online ? 'Rematch' : 'Play again'),
         ),
+        if (lobby != null)
+          OutlinedButton(
+            key: const ValueKey('back-to-lobby'),
+            onPressed: () => lobby.backToLobby(context),
+            child: const Text(
+              'Back to lobby',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         TextButton(
           onPressed: () => ref.read(matchCommandsProvider).leave(context),
           child: Text(online ? 'Leave' : 'Home'),

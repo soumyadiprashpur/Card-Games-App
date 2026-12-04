@@ -68,7 +68,7 @@ dart test            # 192 tests, ~25 s (room tests on fake time; socket,
 | `clock/clock.dart` | `Clock` / `ClockTimer` interfaces, `SystemClock`. |
 | `clock/fake_clock.dart` | `FakeClock` (`advance`, `advanceToNextTimer`). |
 | `protocol/client_messages.dart` | Sealed `ClientMsg` (+ `BotDifficulty`), strict `fromJson` (§4.2, §8.3). |
-| `protocol/server_messages.dart` | Sealed `ServerMsg`: `Welcome`, `RoomMsg`/`RoomInfo`, `StateMsg`, `ActionResult`, `ErrorMsg`, `Pong`, `Kicked`, `Left`, `RoomClosed`, `ServerRestarting`; `toJson` and `fromJson`. |
+| `protocol/server_messages.dart` | Sealed `ServerMsg`: `Welcome`, `RoomMsg`/`RoomInfo`, `StateMsg`, `ActionResult`, `ErrorMsg`, `Pong`, `HostChanged`, `Kicked`, `Left`, `RoomClosed`, `ServerRestarting`, `HandAckStatus`; `toJson` and `fromJson`. |
 | `protocol/events.dart` | `PublicEvent`, `EventKind`. |
 | `protocol/errors.dart` | `ErrorCode` (wire names, retryable), `ProtocolException`. |
 | `protocol/validation.dart` | Field checks, `sanitizeName`, `compareAppVersions`, JSON depth. |
@@ -136,6 +136,32 @@ Tests:
   because it is a protocol message; the *timers* that take seats away are S3.
 - `skipVote` is implemented by `TimerPolicy` (S3); with the plain
   `RoomPolicy` it answers `bad_request`.
+
+### Protocol additions after v1 (optional fields; old clients ignore them)
+
+- Post-match `ready`: after `matchEnded` every human (host included) is
+  `ready:false` until they vote with `ready{true}`; before the first match
+  the host reads ready. The host can start without voting. A client keeps
+  the result up until its own seat is ready.
+- `handPause` default 15 s (was 8 s; `HAND_PAUSE_MS`), still ending as soon
+  as every connected human acks.
+- With `AUTH_MODE=dev`, loopback peers skip the per-IP limits (an emulator
+  via 10.0.2.2 and local test friends all arrive as 127.0.0.1);
+  `LIMIT_LOOPBACK=1` / `NetLimits.limitLoopbackInDev` turns them back on.
+  Per-uid and per-connection limits always apply.
+
+- `room.expiresAt` (created + `roomMaxAge`) and `room.idleClosesAt` (post-match
+  lobby only: last commit + `postMatchIdleClose`), server epoch ms.
+- `state.turnLimitMs`: the full turn length, set exactly when `turnDeadline`
+  is (`config.turnTimeoutFor(phase)`).
+- `state.handAck {hand, acked, needed}`: set exactly while `pauseUntil` is.
+  `needed` = connected human seats, `acked` ⊆ `needed`. Every ack that does
+  not end the pause, and every connect / disconnect during it, re-sends the
+  current `state` (same version, `events: []`, no commit).
+- `hostChanged {playerId, name, previousPlayerId, previousName, reason}`
+  (`reason`: `left` | `disconnected`): to everyone still connected, right
+  before the `room` that shows the new host. Never carries a uid. Clients
+  that do not know it drop it (unknown `t`).
 
 ---
 

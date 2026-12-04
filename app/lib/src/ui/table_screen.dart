@@ -399,27 +399,61 @@ class _PickerPane extends ConsumerWidget {
   final bool landscape;
   final GlobalKey pickerKey;
 
+  static const _maxWidth = 600.0;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-    // Landscape: near the top, so no big empty band opens above the title.
-    // Portrait: centred, so the spare height is shared above and below
-    // instead of leaving one wide band over the hand.
-    child: Align(
-      alignment: landscape ? const Alignment(0, -0.7) : Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
-        child: TrumpPicker(
-          key: pickerKey,
-          hand: ctx.view.myHand,
-          landscape: landscape,
-          onConfirm: ctx.busy
-              ? (_) {}
-              : (c) => sendMove(context, ref, ChooseTrumpMove(c)),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final picker = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      // Landscape: near the top, so no big empty band opens above the
+      // title. Portrait: centred, so the spare height is shared above and
+      // below instead of leaving one wide band over the hand.
+      child: Align(
+        alignment: landscape ? const Alignment(0, -0.7) : Alignment.center,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _maxWidth),
+          child: TrumpPicker(
+            key: pickerKey,
+            hand: ctx.view.myHand,
+            landscape: landscape,
+            onConfirm: ctx.busy
+                ? (_) {}
+                : (c) => sendMove(context, ref, ChooseTrumpMove(c)),
+          ),
         ),
       ),
-    ),
-  );
+    );
+    final deadline = ctx.online?.turnDeadline;
+    // Portrait shows the countdown by YOUR TURN below; landscape has no
+    // side rail while choosing, so it goes in the pane's corner when the
+    // margin beside the picker has room for it.
+    if (!landscape || deadline == null) return picker;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final margin = (box.maxWidth - 24 - _maxWidth) / 2;
+        if (margin < 34) return picker;
+        return Stack(
+          children: [
+            Positioned.fill(child: picker),
+            Positioned(
+              top: 8,
+              right: 6,
+              child: SizedBox(
+                key: const ValueKey('my-turn-countdown'),
+                width: 28,
+                height: 28,
+                child: TurnDeadlineRing(
+                  deadline: deadline,
+                  limit: ctx.online?.turnLimit,
+                  showSeconds: true,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 // --------------------------------------------------------------------- felt

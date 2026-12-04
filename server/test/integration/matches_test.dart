@@ -99,8 +99,8 @@ void main() {
     await ps.first.until(() => ps.every(matchOver),
         timeout: const Duration(seconds: 120));
 
-    // Rematch.
-    for (final p in ps.skip(1)) {
+    // Rematch: after a match `ready` is everyone's vote, the host's too.
+    for (final p in ps) {
       p.send(const Ready(ready: true));
     }
     final host = ps.first;

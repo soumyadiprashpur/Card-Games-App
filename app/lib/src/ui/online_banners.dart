@@ -71,9 +71,11 @@ class _OnlineBannerSlotState extends State<OnlineBannerSlot> {
     }
     final myTurn = view != null && view.turn == view.seat && !m.matchOver;
     if (online.connection == ConnectionStatus.reconnecting) {
+      final deadline = online.turnDeadline;
       return ReconnectBanner(
         offline: false,
-        timerRunning: myTurn && online.turnDeadline != null,
+        timerRunning:
+            myTurn && deadline != null && deadline.isAfter(DateTime.now()),
       );
     }
     if (m.error != null) return widget.errorBanner(m.error!);
@@ -103,50 +105,64 @@ class _CreamBanner extends StatelessWidget {
   final String? detail;
   final List<Widget> actions;
 
+  /// Below this screen height (a short landscape phone) the banner keeps
+  /// to one line with 40-tall buttons, so the table under it keeps room.
+  static const shortScreen = 320.0;
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    container: true,
-    child: Material(
-      color: Royal.cream,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
-        child: Row(
-          children: [
-            Icon(icon, color: Royal.velvetDark),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    text,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Royal.velvetDark,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                    ),
-                  ),
-                  if (detail != null)
-                    Text(
-                      detail!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Royal.velvetDark,
-                        fontSize: 12,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            for (final a in actions) ...[const SizedBox(width: 4), a],
-          ],
-        ),
+  Widget build(BuildContext context) {
+    final short = MediaQuery.sizeOf(context).height < shortScreen;
+    final row = _row(short);
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Material(
+        color: Royal.cream,
+        child: short
+            ? Theme(
+                data: Theme.of(context).copyWith(
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: row,
+              )
+            : row,
       ),
+    );
+  }
+
+  Widget _row(bool short) => Padding(
+    padding: EdgeInsets.fromLTRB(12, short ? 2 : 4, 6, short ? 2 : 4),
+    child: Row(
+      children: [
+        Icon(icon, color: Royal.velvetDark),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                text,
+                maxLines: short ? 1 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Royal.velvetDark,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+              if (detail != null)
+                Text(
+                  detail!,
+                  maxLines: short ? 1 : 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Royal.velvetDark, fontSize: 12),
+                ),
+            ],
+          ),
+        ),
+        for (final a in actions) ...[const SizedBox(width: 4), a],
+      ],
     ),
   );
 }
@@ -169,7 +185,8 @@ class ReconnectBanner extends ConsumerWidget {
   /// Not trying any more (stopped / no internet) rather than reconnecting.
   final bool offline;
 
-  /// It was my turn: my turn timer keeps running on the server.
+  /// It was my turn, with time left: my turn timer may still be running
+  /// on the server (we can't tell whether the server is up).
   final bool timerRunning;
 
   @override
@@ -180,7 +197,7 @@ class ReconnectBanner extends ConsumerWidget {
       icon: offline ? Icons.cloud_off : Icons.sync,
       text: offline ? 'Not connected' : ConnectionStatus.reconnecting.label,
       detail: timerRunning
-          ? 'Your turn timer is still running'
+          ? 'Your turn timer may still be running'
           : "You can play again once you're back.",
       actions: [
         if (offline)

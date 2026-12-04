@@ -7,7 +7,7 @@ runs `Engine.apply` or `Engine.legalActions` online. It shows the latest
 
 | File | What |
 |---|---|
-| `protocol.dart` | Client models of protocol v1 (server.md §4): `ClientMessage` (`HelloMsg`, `CreateRoomMsg`, `JoinRoomMsg`, `SitMsg`, `SwapMsg`, `KickMsg`, `SetBotsMsg`, `ReadyMsg`, `StartMsg`, `ActionMsg`, `HandAckMsg`, `ReclaimSeatMsg`, `SkipVoteMsg`, `LeaveMsg`, `PingMsg`) and `ServerMessage` (`WelcomeMsg`, `RoomMsg`/`RoomSnapshot`/`RoomSeat`, `StateMsg`/`SeatStatus`/`RoomEvent`, `ActionResultMsg`, `ErrorMsg`, `PongMsg`, `KickedMsg`, `LeftMsg`, `RoomClosedMsg`, `ServerRestartingMsg`). Also `ErrorCode` (adds `unknown`), `friendlyError(code)` and `friendlyRoomClosed(reason)`, which give the app.md §6 texts. |
+| `protocol.dart` | Client models of protocol v1 (server.md §4): `ClientMessage` (`HelloMsg`, `CreateRoomMsg`, `JoinRoomMsg`, `SitMsg`, `SwapMsg`, `KickMsg`, `SetBotsMsg`, `ReadyMsg`, `StartMsg`, `ActionMsg`, `HandAckMsg`, `ReclaimSeatMsg`, `SkipVoteMsg`, `LeaveMsg`, `PingMsg`) and `ServerMessage` (`WelcomeMsg`, `RoomMsg`/`RoomSnapshot`/`RoomSeat`, `StateMsg`/`SeatStatus`/`RoomEvent`, `ActionResultMsg`, `ErrorMsg`, `PongMsg`, `HostChangedMsg`, `KickedMsg`, `LeftMsg`, `RoomClosedMsg`, `ServerRestartingMsg`). Also `ErrorCode` (adds `unknown`), `friendlyError(code)` and `friendlyRoomClosed(reason)`, which give the app.md §6 texts. |
 | `room_socket.dart` | `RoomSocket` is the one WebSocket. It handles `hello`, reconnects, the heartbeat and close codes. It also defines `TokenSource`/`DevTokenSource`, `BackoffPolicy`, `ConnectionStatus` and `ServerCloseCodes`. |
 | `online_store.dart` | `OnlineIdentity` (guest uid + display name), `ActiveRoom` (resume record), `validateDisplayName`, `suggestedDisplayName`, and `OnlineStore` with two implementations: `FileOnlineStore` (atomic files) and `MemoryOnlineStore` (tests). |
 | `online_providers.dart` | Providers for the server URL, app version, store, identity, token source and socket factory. |
@@ -42,18 +42,26 @@ separate from `FileLocalStore`'s records.
 
 | Getter | Meaning |
 |---|---|
-| `connection` (`ConnectionStatus`) | `idle`, `connecting`, `online`, `reconnecting`, `replaced`, `upgradeRequired`, `authFailed` or `stopped`. Also `online` (bool), `reconnectAttempt` and `rtt`. |
-| `room` (`RoomSnapshot?`) | `code`, `roomId`, `status` (`lobby`/`playing`/`closed`), `seats[4]` (`kind` empty/human/bot, `name`, `playerId`, `ready`, `connected`, `botControlled`, `away`, `leftMatch`), `hostPlayerId`/`hostSeat`, `botDifficulty`, `youSeat`, `teamWins`, `matchNo`. |
+| `connection` (`ConnectionStatus`) | `idle`, `connecting`, `online`, `reconnecting`, `replaced`, `upgradeRequired`, `authFailed` or `stopped`. Also `online` (bool) and `rtt`. |
+| `serverUnreachable` | While not online: the last attempt could not open a socket at all (server down / no network), vs. a dropped socket that is reconnecting. "Can't reach the server" vs "Reconnecting…". |
+| `reconnectAttempt` / `nextRetryAt` | While `reconnecting`: the attempt number (1, 2, 3, … counting up on every retry, from `RoomSocket.attemptChanges`) and when the next try starts (local `DateTime`). 0 / null once online. |
+| `room` (`RoomSnapshot?`) | `code`, `roomId`, `status` (`lobby`/`playing`/`closed`), `seats[4]` (`kind` empty/human/bot, `name`, `playerId`, `ready`, `connected`, `botControlled`, `away`, `leftMatch`), `hostPlayerId`/`hostSeat`, `botDifficulty`, `youSeat`, `teamWins`, `matchNo`, and (newer servers) `expiresAt` / `idleClosesAt` / `closesAt` / `closesBecause` (`expired` or `idle`), all server epoch ms. |
 | `mySeat`, `isHost`, `inRoom`, `playing` | Shortcuts. |
-| `match` (`OnlineMatch?`) | `view` (`SeatView`, own seat only), `stateVersion`, `legal` (raw), `turnSeat`, `turnDeadline` (server ms), `pauseUntil`, `canSkip`, `skip`, `seats` (`SeatStatus`), `events` (this version's public events), `lastEvent`, `previousView` (the view one version earlier, for the collect animation), `completedTrick`, `matchOver`. It is kept after the match ends, so the results can still show. It is cleared when you leave the room. |
+| `match` (`OnlineMatch?`) | `view` (`SeatView`, own seat only), `stateVersion`, `legal` (raw), `turnSeat`, `turnDeadline` (server ms), `turnLimitMs` (the full turn length), `pauseUntil`, `handAck` (`HandAckStatus`: `hand`, `acked`, `needed`), `canSkip`, `skip` (`SkipStatus`: `votes`, `needed`, `count`, `running`), `seats` (`SeatStatus`), `events` (this version's public events), `lastEvent`, `previousView` (the view one version earlier, for the collect animation), `completedTrick`, `matchOver`. It is kept after the match ends, so the results can still show. It is cleared when you leave the room. |
 | `legal` | **Use this.** It is empty while `inputLocked`. |
 | `inputLocked` | True when not online, a move is pending, `collecting` is set, your seat is bot-controlled, or the server sent no legal moves. |
 | `pending` (`PendingAction?`) | The move waiting for its answer: `actionId`, `expectedVersion`, `move`, `resends`, `accepted`. Use it to lift the card or show a spinner. |
 | `busy` | `pending != null` or a lobby request in flight (`requestsInFlight`). |
-| `handToAck` | The hand number whose result should show. `ackHand()` clears it. |
+| `handToAck` | The hand number whose result should show. `ackHand()` clears it. Also set by a resync (reconnect / resume) that lands in the hand-end pause, unless this seat already acknowledged that hand. |
+| `handAck` | During the hand-end pause: who has pressed Continue (`acked.length` / `needed.length`, "Ready 2/4"). Null otherwise or from an older server. |
+| `skip`, `mySkipVote` | `match.skip` (null when Skip is not offered) and whether I accepted it. `skip.count`/`skip.needed.length` gives "Skip 1/2"; `skip.running` means the server is playing the hand out. |
+| `turnLimit` | The full length of the current turn (`Duration`, from `state.turnLimitMs`), with `turnDeadlineLocal`. Null from older servers. |
+| `roomClosesAtLocal` | When the room closes (age cap, or post-match lobby idle), local epoch ms; `room.closesBecause` says which. |
+| `hostChange` (`HostChange?`) | Set by `hostChanged`: `previousName`, `name`, `reason` (`left` / `disconnected`), `youAreHost`, and `message` ("Rahul left. Priya is now the host." / "… You are now the host."). `clearHostChange()` clears it. |
 | `collecting` | The trick-collection hold (see below). |
 | `names` | Per seat: the player's name, "Bot", or null for an empty seat. |
-| `connected` | Per seat (bots count as connected). |
+| `connected` | Per seat (bots count as connected). All `false` while this client is not online: the flags are unknown then (`seatsConnectionKnown` is false), so no green dots during "Reconnecting…". |
+| `myReady`, `awaitingRematchVote`, `rematchVotes` | After a match the room is back in the lobby and `ready` is each player's rematch vote (the host's too; before the first match the host always reads ready). `awaitingRematchVote` = match over, lobby, and I have not voted: keep showing the match result. `rematch()` votes. `rematchVotes` = (humans ready, humans seated). |
 | `botForPlayer(seat)` | The human's name when a bot plays their seat ("Bot · for Rahul"), else null. |
 | `mySeatBotControlled` | Show the "I'm back" banner, which calls `reclaimSeat()`. |
 | `turnDeadlineLocal` | The deadline in local epoch ms, corrected by `clockOffsetMs`, for the turn ring. |
@@ -89,7 +97,7 @@ These do not return a result:
 - `reconnectNow()`
 - `disconnect()`
 - `setCollecting(bool)`
-- `clearError()`, `clearNotice()`, `clearExit()`
+- `clearError()`, `clearNotice()`, `clearExit()`, `clearHostChange()`
 - `holdAfterTrick` (a field: see "Trick collection" below)
 
 ### Moves (authoritative)

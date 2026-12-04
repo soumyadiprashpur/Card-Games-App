@@ -141,11 +141,12 @@ RoomSnapshot _room({
   List<String?> names = shortNames,
   Set<int> botControlled = const {},
   Set<int> disconnected = const {},
+  String hostPlayerId = 'p0',
 }) => RoomSnapshot(
   roomId: 'r1',
   code: '482913',
   status: RoomStatus.playing,
-  hostPlayerId: 'p0',
+  hostPlayerId: hostPlayerId,
   botDifficulty: BotDifficulty.easy,
   youPlayerId: 'p0',
   youSeat: _s,
@@ -202,6 +203,7 @@ OnlineRoomState _state(
   String? error,
   String? notice,
   PendingAction? pending,
+  bool host = true,
 }) => OnlineRoomState(
   connection: connection,
   rtt: rtt,
@@ -210,6 +212,7 @@ OnlineRoomState _state(
     names: names,
     botControlled: botControlled,
     disconnected: disconnected,
+    hostPlayerId: host ? 'p0' : 'p1',
   ),
   match: match ?? _match(s),
   collecting: collecting,
@@ -667,6 +670,127 @@ void main() {
       expect(room.calls, ['rematch', 'leave']);
       expect(find.text('Friends hub'), findsOneWidget);
     });
+
+    testWidgets('the host can go back to the lobby from the result', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final room = await _open(tester, _state(_finishedMatch()));
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(OnlineTableScope)),
+      );
+      expect(c.read(matchResultDoneProvider), isNull);
+      expect(find.byKey(const ValueKey('back-to-lobby')), findsOneWidget);
+      await tester.tap(find.text('Back to lobby'));
+      await tester.pump();
+      // No rematch vote: the room screens move to the lobby.
+      expect(room.calls, isEmpty);
+      expect(c.read(matchResultDoneProvider), 'r1:1');
+    });
+
+    testWidgets('Rematch is a vote and marks the result as seen', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final room = await _open(tester, _state(_finishedMatch(), host: false));
+      final c = ProviderScope.containerOf(
+        tester.element(find.byType(OnlineTableScope)),
+      );
+      // Not the host: Rematch and Leave only.
+      expect(find.byKey(const ValueKey('back-to-lobby')), findsNothing);
+      expect(find.text('Rematch'), findsOneWidget);
+      expect(find.text('Leave'), findsOneWidget);
+      await tester.tap(find.text('Rematch'));
+      await tester.pump();
+      expect(room.calls, ['rematch']);
+      expect(c.read(matchResultDoneProvider), 'r1:1');
+    });
+
+    for (final size in [const Size(740, 336), const Size(360, 580)]) {
+      testWidgets('three result buttons fit at $size', (tester) async {
+        setScreen(tester, size);
+        await _open(tester, _state(_finishedMatch(), names: longNames));
+        expect(tester.takeException(), isNull);
+        final screen = Offset.zero & size;
+        for (final label in ['Rematch', 'Back to lobby', 'Leave']) {
+          final r = tester.getRect(find.text(label));
+          expect(screen.contains(r.topLeft), isTrue, reason: label);
+          expect(screen.contains(r.bottomRight - const Offset(1, 1)), isTrue);
+        }
+      });
+    }
+
+    testWidgets('a bot playing my seat: the hand result can still be closed', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final over = _handOver();
+      final room = await _open(
+        tester,
+        _state(
+          over,
+          botControlled: {_s},
+          match: _match(over, pauseUntil: _now + 15000),
+          handToAck: 1,
+        ),
+      );
+      expect(find.byKey(const ValueKey('takeover-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('hand-result-bot-note')),
+        findsOneWidget,
+      );
+      final cont = find.widgetWithText(FilledButton, 'Continue');
+      expect(tester.widget<FilledButton>(cont).onPressed, isNotNull);
+      await tester.tap(cont);
+      await tester.pump();
+      expect(room.calls, ['ackHand']);
+      expect(find.text('Continue'), findsNothing);
+      // The table is back, still with "I'm back".
+      expect(find.byType(PlayingCard), findsWidgets);
+      expect(find.text("I'm back"), findsOneWidget);
+    });
+
+    testWidgets('reconnecting: Continue waits and says why', (tester) async {
+      setScreen(tester, portrait);
+      final over = _handOver();
+      await _open(
+        tester,
+        _state(
+          over,
+          connection: net.ConnectionStatus.reconnecting,
+          match: _match(over, pauseUntil: _now + 15000),
+          handToAck: 1,
+        ),
+      );
+      final cont = find.widgetWithText(FilledButton, 'Continue');
+      expect(tester.widget<FilledButton>(cont).onPressed, isNull);
+      expect(
+        find.byKey(const ValueKey('hand-result-busy-note')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the hand-end pause ending closes a result nobody acked', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final over = _handOver();
+      final room = await _open(
+        tester,
+        _state(
+          over,
+          botControlled: {_s},
+          match: _match(over, pauseUntil: _now + 15000),
+          handToAck: 1,
+        ),
+      );
+      expect(find.text('Continue'), findsOneWidget);
+      room.emit(_state(over, botControlled: {_s}, handToAck: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(room.calls, ['ackHand']);
+      expect(find.text('Continue'), findsNothing);
+    });
   });
 
   group('trick collection', () {
@@ -761,7 +885,7 @@ void main() {
       );
       await tester.pumpWidget(_routedTable(room));
       await tester.pump();
-      expect(find.text('Your turn timer is still running'), findsOneWidget);
+      expect(find.text('Your turn timer may still be running'), findsOneWidget);
       await tester.tap(find.text('Leave'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Leave'));
@@ -804,6 +928,68 @@ void main() {
         findsOneWidget,
       );
       expect(find.text("I'm back"), findsOneWidget);
+    });
+
+    testWidgets('my seat on turn but not mine to play: says why', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final s = _southOnTurnAfterATrick();
+      final room = await _open(tester, _state(s, botControlled: {_s}));
+      expect(find.text('A bot is playing for you…'), findsOneWidget);
+      expect(find.textContaining('You is'), findsNothing);
+      room.emit(_state(s, connection: net.ConnectionStatus.reconnecting));
+      await tester.pump();
+      expect(find.text('Waiting to reconnect…'), findsOneWidget);
+      final card = Engine.legalActions(s, _s).whereType<PlayCardMove>().first;
+      room.emit(
+        _state(
+          s,
+          pending: PendingAction(
+            actionId: 'a',
+            expectedVersion: s.stateVersion,
+            move: card,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Sending your move…'), findsOneWidget);
+      expect(find.textContaining('You is'), findsNothing);
+    });
+
+    testWidgets('reconnecting: other seats show an unknown status', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final s = _eastOnTurn();
+      final room = await _open(tester, _state(s));
+      expect(find.byKey(const ValueKey('seat-dot-on')), findsNWidgets(3));
+      expect(find.byKey(const ValueKey('seat-dot-unknown')), findsNothing);
+      room.emit(_state(s, connection: net.ConnectionStatus.reconnecting));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('seat-dot-on')), findsNothing);
+      expect(find.byKey(const ValueKey('seat-dot-unknown')), findsNWidgets(3));
+      expect(find.bySemanticsLabel(RegExp('disconnected')), findsNothing);
+      room.emit(_state(s, connection: net.ConnectionStatus.stopped));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('seat-dot-on')), findsNothing);
+    });
+
+    testWidgets('reconnecting after my deadline: no timer claim', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final s = _southOnTurnAfterATrick();
+      await _open(
+        tester,
+        _state(
+          s,
+          connection: net.ConnectionStatus.reconnecting,
+          match: _match(s, turnDeadline: _now - 1000),
+        ),
+      );
+      expect(find.textContaining('turn timer'), findsNothing);
+      expect(find.text("You can play again once you're back."), findsOneWidget);
     });
   });
 
@@ -876,6 +1062,92 @@ void main() {
       room.emit(_state(s, match: _match(s, turnDeadline: _now + 20000)));
       await tester.pump();
       expect(find.byKey(const ValueKey('turn-ring')), findsOneWidget);
+    });
+
+    testWidgets('my own turn: a countdown by YOUR TURN, red under 5 s', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final s = _southOnTurnAfterATrick();
+      final start = DateTime.now().millisecondsSinceEpoch;
+      await _open(
+        tester,
+        _state(s, match: _match(s, turnDeadline: start + 8000)),
+      );
+      final countdown = find.byKey(const ValueKey('my-turn-countdown'));
+      expect(countdown, findsOneWidget);
+      // Beside YOUR TURN, on its row.
+      final label = tester.getRect(find.text('YOUR TURN'));
+      final ring = tester.getRect(countdown);
+      expect(ring.left, greaterThanOrEqualTo(label.right));
+      expect((ring.center.dy - label.center.dy).abs(), lessThan(6));
+      Text secs() =>
+          tester.widget<Text>(find.byKey(const ValueKey('my-turn-seconds')));
+      expect(secs().data, '8');
+      expect(secs().style!.color, Colors.white);
+      await tester.pump(const Duration(seconds: 4));
+      expect(secs().data, '4');
+      expect(secs().style!.color, Colors.redAccent);
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byKey(const ValueKey('my-turn-ring')),
+            )
+            .color,
+        Colors.redAccent,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(secs().data, '0');
+    });
+
+    testWidgets('no countdown without a deadline, or when not my turn', (
+      tester,
+    ) async {
+      setScreen(tester, portrait);
+      final s = _southOnTurnAfterATrick();
+      final room = await _open(tester, _state(s));
+      expect(find.text('YOUR TURN'), findsOneWidget);
+      expect(find.byKey(const ValueKey('my-turn-countdown')), findsNothing);
+      final e = _eastOnTurn();
+      room.emit(_state(e, match: _match(e, turnDeadline: _now + 20000)));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('my-turn-countdown')), findsNothing);
+      // A bot playing my seat: no countdown either.
+      room.emit(
+        _state(
+          s,
+          botControlled: {_s},
+          match: _match(s, turnDeadline: _now + 20000),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('my-turn-countdown')), findsNothing);
+    });
+
+    testWidgets('landscape: the countdown is in the side rail', (tester) async {
+      setScreen(tester, const Size(740, 336));
+      final s = _southOnTurnAfterATrick();
+      await _open(
+        tester,
+        _state(s, match: _match(s, turnDeadline: _now + 20000)),
+      );
+      final countdown = find.byKey(const ValueKey('my-turn-countdown'));
+      expect(countdown, findsOneWidget);
+      // The rail is the 184-wide panel on the right.
+      expect(tester.getRect(countdown).left, greaterThan(740 - 184));
+    });
+
+    testWidgets('landscape trump choice: the countdown is in the corner', (
+      tester,
+    ) async {
+      setScreen(tester, const Size(740, 336));
+      final s = southPicking();
+      await _open(
+        tester,
+        _state(s, match: _match(s, turnDeadline: _now + 40000)),
+      );
+      expect(find.byKey(const ValueKey('my-turn-countdown')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -998,6 +1270,40 @@ void main() {
         );
       },
       'my turn': () => _state(_southOnTurnAfterATrick(), names: longNames),
+      'my turn, countdown': () {
+        final s = _southOnTurnAfterATrick();
+        return _state(
+          s,
+          names: longNames,
+          match: _match(s, turnDeadline: _now + 20000),
+        );
+      },
+      'my bid, countdown': () {
+        final s = southAuction();
+        return _state(
+          s,
+          names: longNames,
+          match: _match(s, turnDeadline: _now + 20000),
+        );
+      },
+      'my trump, countdown': () {
+        final s = southPicking();
+        return _state(
+          s,
+          names: longNames,
+          match: _match(s, turnDeadline: _now + 40000),
+        );
+      },
+      'bot playing my hand result': () {
+        final s = _handOver();
+        return _state(
+          s,
+          names: longNames,
+          botControlled: {_s},
+          match: _match(s, pauseUntil: _now + 15000),
+          handToAck: 1,
+        );
+      },
       'reconnecting': () {
         final s = _southOnTurnAfterATrick();
         return _state(
@@ -1034,7 +1340,13 @@ void main() {
       },
       'match result': () => _state(_finishedMatch(), names: longNames),
     };
-    for (final size in [portrait, const Size(740, 336), const Size(360, 640)]) {
+    for (final size in [
+      portrait,
+      const Size(740, 336),
+      const Size(360, 640),
+      const Size(360, 580),
+      const Size(700, 284),
+    ]) {
       for (final e in cases.entries) {
         testWidgets('${e.key}, ${size.width.toInt()}x${size.height.toInt()}', (
           tester,

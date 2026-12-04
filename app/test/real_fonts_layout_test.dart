@@ -3,8 +3,13 @@
 // captions, trick card size on short phones, and even picker labels.
 import 'package:engine_29/engine_29.dart' hide Card;
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:twentynine/src/table/table_source.dart';
+import 'package:twentynine/src/ui/hand_view.dart';
+import 'package:twentynine/src/ui/table_screen.dart';
+import 'package:twentynine/src/ui/theme.dart';
 import 'package:twentynine/src/ui/playing_card.dart';
 import 'package:twentynine/src/game/game_controller.dart';
 import 'package:twentynine/src/persistence/local_store.dart';
@@ -32,6 +37,74 @@ Iterable<Text> captionTexts(WidgetTester tester) => tester
           .evaluate()
           .isEmpty,
     );
+
+class _NoCommands implements MatchCommands {
+  @override
+  Future<String?> play(Move move) async => null;
+  @override
+  Future<void> acknowledgeHand() async {}
+  @override
+  Future<void> skip() async {}
+  @override
+  Future<void> retry() async {}
+  @override
+  void clearError() {}
+  @override
+  Future<void> playAgain() async {}
+  @override
+  void leave(BuildContext context) {}
+}
+
+/// The table as an online client draws [s] for South: real names, a room
+/// subtitle and (if [deadline]) my turn deadline.
+Future<void> _openOnline(
+  WidgetTester tester,
+  MatchState s, {
+  required Size size,
+  Duration? deadline = const Duration(seconds: 20),
+}) async {
+  setScreen(tester, size);
+  final legal = s.turn == Seats.south
+      ? Engine.legalActions(s, Seats.south)
+      : const <Move>[];
+  final model = TableModel(
+    view: Engine.viewFor(s, Seats.south),
+    legal: legal,
+    subtitle: 'Room 506 314',
+    labels: const SeatLabels(
+      Seats.south,
+      names: ['Tester', 'Priyanka Chatterjee', 'Asha', 'Ravi'],
+    ),
+    online: OnlineExtras(
+      turnDeadline: deadline == null ? null : DateTime.now().add(deadline),
+      turnLimit: const Duration(seconds: 30),
+    ),
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: testOverrides(MemoryLocalStore()),
+      child: MaterialApp(
+        theme: Royal.theme(),
+        home: ProviderScope(
+          overrides: [
+            tableModelProvider.overrideWithValue(model),
+            matchCommandsProvider.overrideWithValue(_NoCommands()),
+          ],
+          child: const TableScreen(),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+/// South on turn in play with [n] cards in hand.
+MatchState _southWithCards(int n) => find2(
+  (seed) => playUntil(
+    eastBidsPlay(seed, TrumpChoice.hearts),
+    (s) => s.turn == Seats.south && s.hands[Seats.south].length == n,
+  ),
+);
 
 void main() {
   setUpAll(() async {
@@ -418,6 +491,141 @@ void main() {
       expect(above, greaterThanOrEqualTo(0));
       expect(below, greaterThanOrEqualTo(0));
       expect((above - below).abs(), lessThan(2), reason: '$above vs $below');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // ------------------------------------------------- online (audit e2e)
+
+  for (final size in const [
+    Size(360, 580),
+    Size(700, 284),
+    Size(390, 844),
+    Size(740, 336),
+  ]) {
+    testWidgets('my turn countdown fits beside YOUR TURN at $size', (
+      tester,
+    ) async {
+      var hold = Engine.newMatch(matchSeed: 4, firstDealer: Seats.west);
+      hold = apply(hold, Seats.south, const BidMove(16));
+      hold = apply(hold, Seats.east, const BidMove(17));
+      final states = {
+        'bid': southAuction(),
+        'hold': hold,
+        'reveal': southCanCall(),
+        'forced 7th': southForcedSeventh(),
+        'double': eastBidsUntilSouthDoubles(4, TrumpChoice.spades),
+        'trump': southPicking(),
+      };
+      final screen = Offset.zero & size;
+      for (final e in states.entries) {
+        await _openOnline(tester, e.value, size: size);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull, reason: e.key);
+        final countdown = find.byKey(const ValueKey('my-turn-countdown'));
+        expect(countdown, findsOneWidget, reason: e.key);
+        final ring = tester.getRect(countdown);
+        expect(screen, _Contains(ring), reason: '${e.key}: on screen');
+        expect(ring.width, greaterThanOrEqualTo(18), reason: e.key);
+        final label = find.text('YOUR TURN');
+        if (label.evaluate().isNotEmpty) {
+          expect(label.hitTestable(), findsOneWidget, reason: e.key);
+          expect(
+            tester.getRect(label).overlaps(ring),
+            isFalse,
+            reason: '${e.key}: beside the label',
+          );
+          final p = tester.renderObject<RenderParagraph>(label);
+          expect(p.didExceedMaxLines, isFalse, reason: e.key);
+        }
+        final secs = find.byKey(const ValueKey('my-turn-seconds'));
+        expect(ring, _Contains(tester.getRect(secs)), reason: e.key);
+        if (size.width > size.height) {
+          for (final st in tester.stateList<ScrollableState>(
+            find.descendant(
+              of: find.byType(TableScreen),
+              matching: find.byType(Scrollable),
+            ),
+          )) {
+            if (st.position.axis != Axis.vertical) continue;
+            expect(
+              st.position.maxScrollExtent,
+              0,
+              reason: '${e.key}: nothing squeezed or scrolled away',
+            );
+          }
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  for (final size in const [Size(740, 336), Size(700, 284)]) {
+    testWidgets('the landscape header shows the whole room code at $size', (
+      tester,
+    ) async {
+      for (final s in [southCanCall(), southAuction()]) {
+        await _openOnline(tester, s, size: size);
+        final code = find.textContaining('Room 506 314');
+        expect(code, findsOneWidget);
+        final p = tester.renderObject<RenderParagraph>(code);
+        expect(p.didExceedMaxLines, isFalse);
+        expect(tester.getRect(code).right, lessThanOrEqualTo(size.width));
+        expect(find.textContaining('Hand '), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  for (final size in const [Size(360, 640), Size(390, 844), Size(412, 915)]) {
+    testWidgets('a 5-card hand is one row in portrait at $size', (
+      tester,
+    ) async {
+      final cards = find.descendant(
+        of: find.byType(HandView),
+        matching: find.byType(PlayingCard),
+      );
+      // Rows of cards, top to bottom (a playable card is lifted a little).
+      List<int> rows() {
+        final bottoms = [
+          for (final e in cards.evaluate())
+            tester.getRect(find.byWidget(e.widget)).bottom,
+        ]..sort();
+        final out = <int>[];
+        double? last;
+        for (final b in bottoms) {
+          if (last == null || b - last > 20) {
+            out.add(1);
+          } else {
+            out[out.length - 1]++;
+          }
+          last = b;
+        }
+        return out;
+      }
+
+      await openTable(tester, _southWithCards(5), size: size);
+      expect(cards, findsNWidgets(5));
+      expect(rows(), [5], reason: 'one row');
+      final w = tester.getSize(cards.first).width;
+      expect(w, greaterThanOrEqualTo(HandView.minOneRowCard));
+      for (final e in cards.evaluate()) {
+        expect(
+          Offset.zero & size,
+          _Contains(tester.getRect(find.byWidget(e.widget))),
+        );
+      }
+      // 6 cards don't fit one row at a readable size: two even rows.
+      await tester.pumpWidget(const SizedBox());
+      await openTable(tester, _southWithCards(6), size: size);
+      expect(
+        rows(),
+        anyOf([
+          [3, 3],
+          [6],
+        ]),
+      );
       expect(tester.takeException(), isNull);
     });
   }

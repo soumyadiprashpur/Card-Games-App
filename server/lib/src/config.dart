@@ -25,7 +25,7 @@ class ServerConfig {
     this.botJitter = const Duration(milliseconds: 300),
     this.trickHold = const Duration(milliseconds: 1200),
     this.revealPause = const Duration(milliseconds: 1200),
-    this.handPause = const Duration(seconds: 8),
+    this.handPause = const Duration(seconds: 15),
     this.roomIdleClose = const Duration(minutes: 15),
     this.postMatchIdleClose = const Duration(minutes: 15),
     this.roomMaxAge = const Duration(hours: 12),

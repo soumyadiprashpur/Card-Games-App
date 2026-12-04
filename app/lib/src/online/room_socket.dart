@@ -156,6 +156,7 @@ class RoomSocket {
 
   final _messages = StreamController<ServerMessage>.broadcast();
   final _status = StreamController<ConnectionStatus>.broadcast();
+  final _attempts = StreamController<int>.broadcast();
 
   ConnectionStatus _state = ConnectionStatus.idle;
   WebSocketChannel? _channel;
@@ -182,6 +183,18 @@ class RoomSocket {
 
   /// Failed connects since the last `welcome` (0 while online).
   int get attempt => _attempt;
+
+  /// [attempt] each time a reconnect is scheduled (1, 2, 3, …), and 0 when
+  /// a `welcome` resets it.
+  Stream<int> get attemptChanges => _attempts.stream;
+
+  /// When the scheduled reconnect starts (local time), or null.
+  DateTime? nextRetryAt;
+
+  /// The last connect attempt could not even open a WebSocket (server down,
+  /// no network, wrong address), as opposed to a socket that opened and
+  /// then dropped or got no `welcome`. Cleared when a socket opens.
+  bool unreachable = false;
 
   /// Last measured ping round trip.
   Duration? rtt;
@@ -276,6 +289,7 @@ class RoomSocket {
     _disposed = true;
     await _messages.close();
     await _status.close();
+    await _attempts.close();
   }
 
   // -------------------------------------------------------------- internals
@@ -329,9 +343,13 @@ class RoomSocket {
       ch = _connector(url);
       await ch.ready;
     } on Object {
-      if (gen == _gen && !_state.isTerminal) _scheduleReconnect();
+      if (gen == _gen && !_state.isTerminal) {
+        unreachable = true;
+        _scheduleReconnect();
+      }
       return;
     }
+    if (gen == _gen) unreachable = false;
     if (gen != _gen || _state.isTerminal || _disposed) {
       unawaited(ch.sink.close(ServerCloseCodes.normal).catchError((_) {}));
       return;
@@ -392,8 +410,11 @@ class RoomSocket {
       delay = backoff.delay(_attempt, _random);
     }
     _attempt++;
+    nextRetryAt = DateTime.now().add(delay);
+    if (!_attempts.isClosed) _attempts.add(_attempt);
     _reconnectTimer = Timer(delay, () {
       _reconnectTimer = null;
+      nextRetryAt = null;
       _connect();
     });
   }
@@ -436,7 +457,10 @@ class RoomSocket {
       case WelcomeMsg():
         _welcomed = true;
         _helloTimer?.cancel();
+        final hadAttempts = _attempt != 0;
         _attempt = 0;
+        nextRetryAt = null;
+        if (hadAttempts && !_attempts.isClosed) _attempts.add(0);
         _authRetried = false;
         clockOffsetMs = msg.serverNow - _nowMs();
         _startPings(gen);

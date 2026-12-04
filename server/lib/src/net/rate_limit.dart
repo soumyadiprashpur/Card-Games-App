@@ -29,6 +29,7 @@ class NetLimits {
     this.closeHandshakeTimeout = const Duration(seconds: 3),
     this.shutdownActorBudget = const Duration(seconds: 3),
     this.metricsInterval = const Duration(seconds: 60),
+    this.limitLoopbackInDev = false,
   });
 
   /// All inbound messages, per connection.
@@ -70,6 +71,14 @@ class NetLimits {
 
   /// Period of the `metrics` log line (sockets/rooms open).
   final Duration metricsInterval;
+
+  /// With `AUTH_MODE=dev`, loopback peers (127.0.0.1, ::1) skip the per-IP
+  /// limits (new sockets, joins, failed-join lockout per IP) unless this is
+  /// true: an emulator (10.0.2.2), local test friends and the dev machine
+  /// all arrive as 127.0.0.1 and would share one budget. Per-uid and
+  /// per-connection limits still apply. Production (`firebase`) is never
+  /// exempt. Env: `LIMIT_LOOPBACK=1`.
+  final bool limitLoopbackInDev;
 }
 
 /// A classic token bucket: [capacity] tokens, refilled at [perSecond].

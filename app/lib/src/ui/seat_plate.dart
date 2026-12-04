@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:engine_29/engine_29.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
 
+import '../table/table_source.dart';
 import 'table_ctx.dart';
 import 'table_text.dart';
 import 'theme.dart';
@@ -51,6 +52,9 @@ class BidBubble extends StatelessWidget {
   }
 }
 
+/// Below this height a compact [SeatPlate] leaves out its role caption.
+const compactPlateRoomy = 56.0;
+
 /// A player's seat: avatar with a gold ring (glowing on turn), name tag,
 /// dealer chip, bidder badge, card count and auction bubble.
 class SeatPlate extends StatelessWidget {
@@ -80,6 +84,11 @@ class SeatPlate extends StatelessWidget {
     final botFor = online != null && online.botControlled;
     final role = ctx.labels.role(seat);
     final deadline = onTurn && !botFor ? ctx.online?.turnDeadline : null;
+    // While my own link is down, the others' status is unknown: never show
+    // a stale green dot.
+    final link = ctx.online?.connection;
+    final linkUp =
+        link == ConnectionStatus.online || link == ConnectionStatus.slow;
 
     // Room on the left for the card-count badge so it never sits off the
     // edge of the felt (the felt's padding covers its top).
@@ -188,7 +197,10 @@ class SeatPlate extends StatelessWidget {
           Positioned(
             right: -2,
             top: -2,
-            child: _SeatDot(connected: online.connected && !botFor),
+            child: _SeatDot(
+              connected: online.connected && !botFor,
+              unknown: !linkUp,
+            ),
           ),
       ],
     );
@@ -244,24 +256,35 @@ class SeatPlate extends StatelessWidget {
 
     final Widget body;
     if (compact) {
-      body = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          paddedAvatar,
-          const SizedBox(width: 6),
-          Flexible(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                tag,
-                ?captionText,
-                if (extra != null)
-                  Padding(padding: const EdgeInsets.only(top: 1), child: extra),
-              ],
-            ),
-          ),
-        ],
+      body = LayoutBuilder(
+        builder: (context, box) {
+          // A very short felt (a short landscape phone under a banner):
+          // the role tag ("Opp.") is dropped first; a bot's "Bot · for"
+          // stays.
+          final roomy = botFor || box.maxHeight >= compactPlateRoomy;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              paddedAvatar,
+              const SizedBox(width: 6),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    tag,
+                    if (roomy) ?captionText,
+                    if (extra != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: extra,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       );
     } else {
       body = Column(
@@ -279,7 +302,7 @@ class SeatPlate extends StatelessWidget {
     final facts = [
       name,
       ?caption,
-      if (online != null && !online.connected) 'disconnected',
+      if (online != null && linkUp && !online.connected) 'disconnected',
       if (showCount) cardsText(v.handCounts[seat]),
       if (v.dealer == seat) 'dealer',
       if (v.phase != Phase.auction && v.bidder == seat && v.bid != null)
@@ -346,19 +369,31 @@ class _BidBadge extends StatelessWidget {
 }
 
 /// Online only: a small dot on the avatar, green while the player is
-/// connected, grey while away or replaced by a bot (app.md §3.4).
+/// connected, grey while away or replaced by a bot (app.md §3.4). While my
+/// own connection is down ([unknown]) it is a hollow grey ring.
 class _SeatDot extends StatelessWidget {
-  const _SeatDot({required this.connected});
+  const _SeatDot({required this.connected, this.unknown = false});
   final bool connected;
+  final bool unknown;
 
   @override
   Widget build(BuildContext context) => Container(
+    key: ValueKey(
+      unknown
+          ? 'seat-dot-unknown'
+          : (connected ? 'seat-dot-on' : 'seat-dot-off'),
+    ),
     width: 10,
     height: 10,
     decoration: BoxDecoration(
       shape: BoxShape.circle,
-      color: connected ? const Color(0xFF4CC26A) : Royal.textMuted,
-      border: Border.all(color: Royal.velvetDark, width: 1.5),
+      color: unknown
+          ? Royal.velvetDark
+          : (connected ? const Color(0xFF4CC26A) : Royal.textMuted),
+      border: Border.all(
+        color: unknown ? Royal.textMuted : Royal.velvetDark,
+        width: 1.5,
+      ),
     ),
   );
 }
@@ -371,7 +406,19 @@ class _SeatDot extends StatelessWidget {
 /// changes) and stops at the deadline. With animations disabled
 /// (`MediaQuery.disableAnimations`) it updates once a second instead.
 class TurnDeadlineRing extends StatefulWidget {
-  const TurnDeadlineRing({super.key, required this.deadline, this.limit});
+  const TurnDeadlineRing({
+    super.key,
+    required this.deadline,
+    this.limit,
+    this.showSeconds = false,
+    this.strokeWidth = 3,
+  });
+
+  /// Shows the whole seconds left inside the ring (my own turn countdown);
+  /// its key is then `my-turn-ring` instead of `turn-ring`.
+  final bool showSeconds;
+
+  final double strokeWidth;
 
   /// When the turn ends, on the local clock.
   final DateTime deadline;
@@ -467,14 +514,51 @@ class _TurnDeadlineRingState extends State<TurnDeadlineRing>
         ? 1.0
         : (left.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
     final secs = (left.inMilliseconds / 1000).ceil();
+    final warn = left < TurnDeadlineRing.warnAt;
+    final color = warn ? Colors.redAccent : Royal.gold;
+    if (widget.showSeconds) {
+      return IgnorePointer(
+        child: Semantics(
+          label: '$secs seconds left',
+          excludeSemantics: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CircularProgressIndicator(
+                key: const ValueKey('my-turn-ring'),
+                value: fraction,
+                strokeWidth: widget.strokeWidth,
+                color: color,
+                backgroundColor: const Color(0x33FFFFFF),
+              ),
+              Center(
+                child: Text(
+                  '$secs',
+                  key: const ValueKey('my-turn-seconds'),
+                  maxLines: 1,
+                  softWrap: false,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    color: warn ? Colors.redAccent : Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 10,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return IgnorePointer(
       child: Semantics(
         label: secs <= 10 ? '$secs s left' : null,
         child: CircularProgressIndicator(
           key: const ValueKey('turn-ring'),
           value: fraction,
-          strokeWidth: 3,
-          color: left < TurnDeadlineRing.warnAt ? Colors.redAccent : Royal.gold,
+          strokeWidth: widget.strokeWidth,
+          color: color,
           backgroundColor: Colors.transparent,
         ),
       ),

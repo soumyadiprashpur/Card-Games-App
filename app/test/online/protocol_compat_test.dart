@@ -250,6 +250,56 @@ void main() {
                 }),
             ],
           ),
+      // Fields added after v1 shipped (optional, backward compatible).
+      const srv.RoomMsg(
+        info: srv.RoomInfo(
+          roomId: 'r_x',
+          code: '000002',
+          status: 'lobby',
+          hostPlayerId: 'p2',
+          botDifficulty: 'easy',
+          youPlayerId: 'p1',
+          youSeat: 0,
+          seats: [],
+          teamWins: [1, 0],
+          matchNo: 1,
+          expiresAt: 1733343200123,
+          idleClosesAt: 1733300900123,
+        ),
+      ),
+      srv.StateMsg(
+        roomId: 'r_abcdefghijklmnopqrst',
+        stateVersion: states[2].stateVersion,
+        view: Engine.viewFor(states[2], 1),
+        legal: const [],
+        turnSeat: states[2].turn,
+        turnDeadline: 1733300030123,
+        pauseUntil: 1733300008123,
+        serverNow: 1733300000123,
+        canSkip: true,
+        skip: const {
+          'votes': [1],
+          'needed': [1, 3],
+        },
+        turnLimitMs: 30000,
+        handAck: const srv.HandAckStatus(hand: 2, acked: [1], needed: [1, 3]),
+        seats: const [],
+        events: const [],
+      ),
+      const srv.HostChanged(
+        playerId: 'p2',
+        name: 'Priya',
+        previousPlayerId: 'p1',
+        previousName: 'Rahul',
+        reason: 'left',
+      ),
+      const srv.HostChanged(
+        playerId: null,
+        name: null,
+        previousPlayerId: null,
+        previousName: null,
+        reason: 'disconnected',
+      ),
       const srv.ActionResult(
         re: 'c10',
         actionId: 'action-0001',
@@ -302,7 +352,7 @@ void main() {
     test('covers every server ServerMsg type', () {
       expect(samples.map((m) => m.t).toSet(), {
         'welcome', 'room', 'state', 'actionResult', 'error', 'pong', //
-        'kicked', 'left', 'roomClosed', 'serverRestarting',
+        'kicked', 'left', 'roomClosed', 'serverRestarting', 'hostChanged',
       });
     });
 
@@ -336,6 +386,54 @@ void main() {
       expect(room.seats[2].botControlled, isTrue);
       expect(room.seats[3].isEmpty, isTrue);
       expect(room.botDifficulty, BotDifficulty.easy);
+      expect(room.expiresAt, isNull);
+      expect(room.closesAt, isNull);
+    });
+
+    test('client models expose the newer optional fields', () {
+      T parse<T extends ServerMessage>(srv.ServerMsg m) =>
+          ServerMessage.fromJson(wire(m.toJson()) as Map<String, Object?>)
+              as T;
+      final room = parse<RoomMsg>(
+        samples.whereType<srv.RoomMsg>().firstWhere(
+          (m) => m.info.expiresAt != null,
+        ),
+      ).room;
+      expect(room.expiresAt, 1733343200123);
+      expect(room.idleClosesAt, 1733300900123);
+      expect(room.closesAt, 1733300900123);
+      expect(room.closesBecause, 'idle');
+      final st = parse<StateMsg>(
+        samples.whereType<srv.StateMsg>().firstWhere(
+          (m) => m.handAck != null,
+        ),
+      );
+      expect(st.turnLimitMs, 30000);
+      expect(st.handAck!.hand, 2);
+      expect(st.handAck!.acked, [1]);
+      expect(st.handAck!.needed, [1, 3]);
+      expect(st.skip!.votes, [1]);
+      expect(st.skip!.needed, [1, 3]);
+      expect(st.skip!.count, 1);
+      expect(st.skip!.running, isFalse);
+      final hc = parse<HostChangedMsg>(
+        samples.whereType<srv.HostChanged>().first,
+      );
+      expect(hc.previousName, 'Rahul');
+      expect(hc.name, 'Priya');
+      expect(hc.playerId, 'p2');
+      expect(hc.reason, 'left');
+    });
+
+    test('messages of an older server (no new fields) still parse', () {
+      final st = ServerMessage.fromJson(
+        wire(samples.whereType<srv.StateMsg>().first.toJson())
+            as Map<String, Object?>,
+      ) as StateMsg;
+      expect(st.turnLimitMs, isNull);
+      expect(st.handAck, isNull);
+      const old = SkipStatus(votes: [0, 2], needed: [0, 2]);
+      expect(old.running, isTrue);
     });
   });
 
