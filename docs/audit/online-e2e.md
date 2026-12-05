@@ -31,3 +31,21 @@
 9. LOW: the landscape header cuts the room code ("Room 506 3…").
 10. LOW: a 5-card hand wraps 4+1 in portrait when one row would fit.
 11. INFO: timeout moves use the bot and can bid, not just pass.
+
+# Re-run at 6e76196 (2026-12-05 ~05:30): all 10 fixes PASS
+**Setup:** a 5-hand match plus a rematch, and host-change in the lobby and mid-match. Server logs have no ERROR or WARN.
+- Evidence: app/build/onlineqa-20261205-052209/.
+
+**New features PASS:**
+- Skip votes (1/3 → 2/3);
+- host-change toast ("Hema left. You are now the host.");
+- "Room closes in 15 min if nobody starts a rematch";
+- rematch;
+- "This game has already started" when joining a running room.
+
+**New issues:**
+1. LOW-MED: the host-change SnackBar covers the hand mid-match and uses the light Material style (host_change_toast.dart). Fix: a themed top banner on the table.
+2. LOW: a lobby seat label is cut off: "Reconnecting · Not re…" (lobby_screen.dart ~72).
+3. INFO: the last hand of a match goes straight to the match result, so the final hand's breakdown is never shown. Check whether intended.
+4. INFO: the host can't start a rematch while a seated friend is offline and not ready (no bot replacement path; kick works).
+5. INFO: a guest who hasn't tapped Ready sees "Waiting for Hema to start" and could be prompted to tap I'm ready.

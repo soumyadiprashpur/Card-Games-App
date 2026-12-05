@@ -14,6 +14,14 @@
 //   --delay <ms>                   think time before each move (default 600)
 //   --create                       create a room (Hard bots) and start it (smoke test)
 //   --bid                          bid when possible (default: always pass)
+//   --ack-delay <ms>               wait before acking a hand result (default 0)
+//   --min-humans <n>               with --create: start only once n humans
+//                                  sit and all are ready (default 1)
+//   --no-start                     with --create: never send start (lobby tests)
+//   --skip-vote <yes|no|none>      answer an open Skip vote after --delay
+//                                  (default none: never vote)
+//   --leave-after <s>              send leaveRoom this many seconds after
+//                                  joining/creating (host-change tests)
 //
 // Behaviour: joins, sets ready, plays a random legal move on its turn
 // (passes in the auction unless --bid), acks every hand end, and on a drop
@@ -31,8 +39,15 @@ import 'package:web_socket_channel/io.dart';
 late String url, uid, name;
 String? code;
 int? seatPref;
-bool ready = true, bid = false, create = false, started = false;
+bool ready = true, bid = false, create = false, started = false, noStart = false;
 int delayMs = 600;
+int ackDelayMs = 0;
+int minHumans = 1;
+int? leaveAfterS;
+bool leaveScheduled = false;
+int scheduledVer = -1;
+String skipVote = 'none';
+int skipVotedVer = -1;
 final rng = Random();
 String? roomId;
 IOWebSocketChannel? ch;
@@ -60,6 +75,8 @@ Future<void> main(List<String> args) async {
       ready = false;
     } else if (k == '--create') {
       create = true;
+    } else if (k == '--no-start') {
+      noStart = true;
     } else if (k == '--bid') {
       bid = true;
     } else if (k.startsWith('--') && i + 1 < args.length) {
@@ -72,6 +89,10 @@ Future<void> main(List<String> args) async {
   code = a['code'];
   seatPref = a['seat'] == null ? null : int.parse(a['seat']!);
   delayMs = int.tryParse(a['delay'] ?? '') ?? 600;
+  ackDelayMs = int.tryParse(a['ack-delay'] ?? '') ?? 0;
+  minHumans = int.tryParse(a['min-humans'] ?? '') ?? 1;
+  leaveAfterS = int.tryParse(a['leave-after'] ?? '');
+  skipVote = a['skip-vote'] ?? 'none';
   final dl = DateTime.now().add(const Duration(minutes: 90));
   while (!done && DateTime.now().isBefore(dl)) {
     try {
@@ -143,13 +164,23 @@ void onMsg(IOWebSocketChannel c, ServerMsg m) {
           .map((s) =>
               '${s.seat}:${s.kind}${s.name == null ? '' : '(${s.name})'}${s.ready ? '+R' : ''}${s.connected ? '' : '-off'}${s.control == 'bot' && s.kind == 'human' ? '-BOT' : ''}')
           .join(' ');
-      log('room ${i.code} status=${i.status} you=${i.youSeat} $seats');
+      log('room ${i.code} status=${i.status} you=${i.youSeat} host=${i.hostPlayerId} $seats');
+      if (leaveAfterS != null && !leaveScheduled) {
+        leaveScheduled = true;
+        Future<void>.delayed(Duration(seconds: leaveAfterS!), () {
+          log('leaving room');
+          send(const Leave(rid: 'l'));
+          done = true;
+          Future<void>.delayed(const Duration(seconds: 1), () => ch?.sink.close());
+        });
+      }
       final me = i.youSeat == null ? null : i.seats[i.youSeat!];
       if (i.status == 'lobby' && ready && me != null && !me.ready) {
         send(const Ready(rid: 'r', ready: true));
       }
       // --create (smoke tests only): start once every human is ready.
-      if (create && !started && i.status == 'lobby' &&
+      if (create && !noStart && !started && i.status == 'lobby' &&
+          i.seats.where((s) => s.kind == 'human').length >= minHumans &&
           i.seats.where((s) => s.kind == 'human').every((s) => s.ready || s.seat == i.youSeat)) {
         started = true;
         Future<void>.delayed(const Duration(seconds: 2), () => send(const Start(rid: 's')));
@@ -185,7 +216,12 @@ void onState(StateMsg s) {
     if (e.kind == EventKind.handEnded) {
       final n = e.fields['handNumber'] as int;
       log('handEnded $n scores=${v.scores}');
-      if (acked.add(n)) send(HandAck(handNumber: n));
+      if (acked.add(n)) {
+        Future<void>.delayed(Duration(milliseconds: ackDelayMs), () {
+          log('handAck $n');
+          send(HandAck(handNumber: n));
+        });
+      }
     } else if (e.kind == EventKind.matchEnded) {
       log('matchEnded winner=${v.winnerTeam} scores=${v.scores}');
       done = true;
@@ -201,8 +237,23 @@ void onState(StateMsg s) {
     log('resync v=${s.stateVersion} phase=${v.phase.name} hand=${v.handNumber} '
         'turn=${s.turnSeat} legal=${s.legal.length} seats=${s.seats.map((x) => '${x.seat}:${x.control}${x.connected ? '' : '-off'}').join(',')}');
   }
+  final sk = s.skip;
+  if (sk != null) {
+    log('skip vote open $sk');
+    final votes = (sk['votes'] as List?)?.cast<int>() ?? const <int>[];
+    if (skipVote != 'none' && skipVotedVer != v.handNumber && !votes.contains(v.seat)) {
+      skipVotedVer = v.handNumber;
+      Future<void>.delayed(Duration(milliseconds: delayMs), () {
+        log('skipVote ${skipVote == 'yes'}');
+        send(SkipVote(rid: 'k', accept: skipVote == 'yes'));
+      });
+    }
+  }
   // A hand that ended while we were away: ack it from lastHandResult.
   if (s.legal.isEmpty || s.stateVersion <= lastActed) return;
+  // A move for this version is already scheduled (duplicate resyncs).
+  if (s.stateVersion == scheduledVer) return;
+  scheduledVer = s.stateVersion;
   lastActed = s.stateVersion;
   final legal = s.legal;
   Move move;
