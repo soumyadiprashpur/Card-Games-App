@@ -20,7 +20,7 @@ drive the same screen by overriding two providers.
 | `poker_text.dart` | Chip amounts ("1,250"), ordinals, header text, hand-result lines. |
 | `ui/poker_table_screen.dart` | `PokerTableScreen`, `PokerBotsGate`, `PokerNewTableScreen` (new-match launcher), `pokerContinueButton`. |
 | `ui/poker_felt.dart`, `ui/poker_felt_layout.dart` | The oval, plates, pot, board; seat positions for 2–10 seats, portrait and landscape (see "Seat layout"). |
-| `ui/poker_table_extras.dart` | `PokerTableExtras` (InheritedWidget, online only): banner, connection dot per seat, turn ring, "Ready 2/4" note. None offline. |
+| `ui/poker_table_extras.dart` | `PokerTableExtras` (InheritedWidget, online only): banner, connection dot per seat, turn ring, "Ready 2/4" note, and `myTurnNote` (the action bar's text on my turn when I can't act: "A bot is playing for you…", "Waiting to reconnect…", "Sending your move…"; "Your turn" when null). None offline. |
 | `online_poker_table_source.dart` | `onlinePokerTableModel`, `onlinePokerTableModelProvider`, `OnlinePokerCommands`, `pokerMatchKey`, `plateName` (names cut to 9 characters on plates). The scope and commands provider live in `ui/poker_online/online_poker_table_scope.dart`. |
 | `ui/poker_seat_plate.dart` | `PokerSeatInfo` (what a plate shows), `PokerPlateBox`, `PokerSeatPlate`, `PokerBetChip`, `PokerMarker`. |
 | `ui/poker_actions.dart` | `PokerActionBar` (Fold / Check or Call N / Bet or Raise), `PokerRaisePanel` (presets, slider, "Raise to N"). |

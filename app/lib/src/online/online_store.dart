@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:uuid/uuid.dart';
 
+import 'protocol.dart' show OnlineGame, maxPokerSeats;
+
 /// The local guest identity. [uid] is a random UUID made on first use; the
 /// dev server accepts it as `dev:<uid>`. Firebase (M4) replaces the token,
 /// not this record's shape.
@@ -54,6 +56,7 @@ class ActiveRoom {
     this.seat,
     required this.serverUrl,
     required this.joinedAt,
+    this.game,
   });
   final String roomId;
   final String roomCode;
@@ -61,10 +64,16 @@ class ActiveRoom {
   final String serverUrl;
   final DateTime joinedAt;
 
+  /// The room's game, so "Rejoin room" opens the right lobby at launch.
+  /// Null when unknown: saves from before this field (29, or a poker room
+  /// the room guard moves to `/proom/...` once its snapshot arrives).
+  final OnlineGame? game;
+
   Map<String, Object?> toJson() => {
     'roomId': roomId,
     'roomCode': roomCode,
     if (seat != null) 'seat': seat,
+    if (game != null) 'game': game!.wire,
     'serverUrl': serverUrl,
     'joinedAt': joinedAt.toUtc().toIso8601String(),
   };
@@ -74,14 +83,20 @@ class ActiveRoom {
     if (id is! String || code is! String || url is! String) return null;
     final seat = j['seat'];
     final at = j['joinedAt'];
+    final game = j['game'];
     return ActiveRoom(
       roomId: id,
       roomCode: code,
-      seat: seat is int && seat >= 0 && seat < 4 ? seat : null,
+      // Up to 10 seats (poker); 29 rooms have 4.
+      seat: seat is int && seat >= 0 && seat < maxPokerSeats ? seat : null,
       serverUrl: url,
       joinedAt:
           (at is String ? DateTime.tryParse(at) : null) ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      // Absent (older saves) or unrecognised: unknown.
+      game: game is String
+          ? OnlineGame.values.where((g) => g.wire == game).firstOrNull
+          : null,
     );
   }
 }

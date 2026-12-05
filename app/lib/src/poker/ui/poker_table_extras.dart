@@ -26,6 +26,7 @@ class PokerTableExtras extends InheritedWidget {
     this.turnDeadline,
     this.turnLimit,
     this.resultNote,
+    this.myTurnNote,
     required super.child,
   });
 
@@ -46,6 +47,11 @@ class PokerTableExtras extends InheritedWidget {
   /// A line under the hand result, e.g. "Ready 2/4".
   final String? resultNote;
 
+  /// What the action bar says on my turn when I can't act, instead of
+  /// "Your turn": e.g. "A bot is playing for you…" (online: away or
+  /// disconnected takeover), "Waiting to reconnect…". Null: "Your turn".
+  final String? myTurnNote;
+
   static PokerTableExtras? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<PokerTableExtras>();
 
@@ -58,7 +64,8 @@ class PokerTableExtras extends InheritedWidget {
       !_sameLinks(old.links, links) ||
       old.turnDeadline != turnDeadline ||
       old.turnLimit != turnLimit ||
-      old.resultNote != resultNote;
+      old.resultNote != resultNote ||
+      old.myTurnNote != myTurnNote;
 
   static bool _sameLinks(List<PokerSeatLink?> a, List<PokerSeatLink?> b) {
     if (a.length != b.length) return false;

@@ -80,6 +80,7 @@ void main() {
     // The room is saved for resume after an app kill.
     expect(host.store.activeRoom?.roomCode, code);
     expect(host.store.activeRoom?.roomId, s.room!.roomId);
+    expect(host.store.activeRoom?.game, OnlineGame.twentyNine);
     // Room lifetime: a new room closes at its age cap (12 h by default).
     final closes = s.roomClosesAtLocal!;
     final in12h = DateTime.now().add(const Duration(hours: 12));

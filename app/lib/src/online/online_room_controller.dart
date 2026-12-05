@@ -1128,7 +1128,10 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
       _exitRoom(RoomExit(RoomExitKind.closed, friendlyRoomClosed('closed')));
       return;
     }
-    if (prev == null || prev.roomId != r.roomId || prev.youSeat != r.youSeat) {
+    if (prev == null ||
+        prev.roomId != r.roomId ||
+        prev.youSeat != r.youSeat ||
+        prev.game != r.game) {
       unawaited(_saveActiveRoom(r));
     }
   }
@@ -1144,6 +1147,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
               seat: r.youSeat,
               serverUrl: ref.read(onlineServerUrlProvider).toString(),
               joinedAt: DateTime.now(),
+              game: r.game,
             ),
           );
     } on Object {

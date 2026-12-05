@@ -127,6 +127,9 @@ void main() {
     expect(s.connected, hasLength(8));
     expect(s.mySeat, 0);
     final code = s.room!.code;
+    // Saved for "Rejoin room" at launch, with its game.
+    expect(host.store.activeRoom?.roomCode, code);
+    expect(host.store.activeRoom?.game, OnlineGame.poker);
 
     // The host shrinks the table before anyone joins.
     expect(await host.ctrl.setSeats(4), isNull);

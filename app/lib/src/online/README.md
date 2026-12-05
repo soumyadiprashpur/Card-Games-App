@@ -9,7 +9,7 @@ runs `Engine.apply` or `Engine.legalActions` online. It shows the latest
 |---|---|
 | `protocol.dart` | Client models of protocol v1 (server.md §4): `ClientMessage` (`HelloMsg`, `CreateRoomMsg`, `JoinRoomMsg`, `SitMsg`, `SwapMsg`, `KickMsg`, `SetBotsMsg`, `ReadyMsg`, `StartMsg`, `ActionMsg`, `HandAckMsg`, `ReclaimSeatMsg`, `SkipVoteMsg`, `LeaveMsg`, `PingMsg`) and `ServerMessage` (`WelcomeMsg`, `RoomMsg`/`RoomSnapshot`/`RoomSeat`, `StateMsg`/`SeatStatus`/`RoomEvent`, `ActionResultMsg`, `ErrorMsg`, `PongMsg`, `HostChangedMsg`, `KickedMsg`, `LeftMsg`, `RoomClosedMsg`, `ServerRestartingMsg`). Also `ErrorCode` (adds `unknown`), `friendlyError(code)` and `friendlyRoomClosed(reason)`, which give the app.md §6 texts. |
 | `room_socket.dart` | `RoomSocket` is the one WebSocket. It handles `hello`, reconnects, the heartbeat and close codes. It also defines `TokenSource`/`DevTokenSource`, `BackoffPolicy`, `ConnectionStatus` and `ServerCloseCodes`. |
-| `online_store.dart` | `OnlineIdentity` (guest uid + display name), `ActiveRoom` (resume record), `validateDisplayName`, `suggestedDisplayName`, and `OnlineStore` with two implementations: `FileOnlineStore` (atomic files) and `MemoryOnlineStore` (tests). |
+| `online_store.dart` | `OnlineIdentity` (guest uid + display name), `ActiveRoom` (resume record: room id/code, seat, server URL, and `game` (`OnlineGame?`, saved with every room snapshot that changes the room, seat or game; null in older saves = unknown, treated as 29 until the room arrives)), `validateDisplayName`, `suggestedDisplayName`, and `OnlineStore` with two implementations: `FileOnlineStore` (atomic files) and `MemoryOnlineStore` (tests). |
 | `online_providers.dart` | Providers for the server URL, app version, store, identity, token source and socket factory. |
 | `online_room_controller.dart` | `OnlineRoomController` / `onlineRoomProvider`: lobby + match state and every command. |
 
@@ -33,7 +33,7 @@ ProviderScope(overrides: [
 The files `identity.json` and `active_room.json` live in their own folder,
 separate from `FileLocalStore`'s records.
 
-- If `initialActiveRoomProvider` is non-null at start-up, open `/room/:code` and call `connect()`. The state shows `resuming: true` until the room arrives.
+- If `initialActiveRoomProvider` is non-null at start-up, Home offers "Rejoin room": it opens `/proom/:code` when the saved `game` is poker, else `/room/:code` (the room guard moves an old, game-less save of a poker room to `/proom/...` once the room arrives), and the guard calls `connect()`. The state shows `resuming: true` until the room arrives.
 - On app `resumed`, call `reconnectNow()`. After a long `paused`, call `disconnect()`.
 
 ## `onlineRoomProvider` (Notifier<OnlineRoomState>)

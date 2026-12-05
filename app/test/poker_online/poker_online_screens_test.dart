@@ -13,6 +13,9 @@ import 'package:twentynine/src/online/protocol.dart';
 import 'package:twentynine/src/online/room_socket.dart';
 import 'package:twentynine/src/poker/online_poker_table_source.dart';
 import 'package:twentynine/src/poker/ui/poker_table_screen.dart';
+import 'package:twentynine/src/ui/friends/friends_providers.dart'
+    show formatRoomCode;
+import 'package:twentynine/src/ui/friends/lobby_screen.dart' show LobbyScreen;
 import 'package:twentynine/src/ui/friends/room_guard.dart';
 import 'package:twentynine/src/ui/poker_online/poker_lobby_screen.dart';
 
@@ -193,9 +196,8 @@ void main() {
     });
 
     for (final poker in [true, false]) {
-      testWidgets('Rejoin room opens the ${poker ? 'poker' : '29'} lobby', (
-        tester,
-      ) async {
+      testWidgets('an old save without the game: Rejoin room opens the '
+          '${poker ? 'poker' : '29'} lobby', (tester) async {
         final code = poker ? '555123' : '482913';
         final h = PokerHarness(
           activeRoom: ActiveRoom(
@@ -231,6 +233,65 @@ void main() {
           expect(locationOf(tester), lobby, reason: hub);
         }
       });
+    }
+  });
+
+  group('rejoin at launch with the game saved', () {
+    for (final poker in [true, false]) {
+      final code = poker ? '555123' : '482913';
+      final lobby = poker ? '/proom/$code' : '/room/$code';
+      for (final from in ['/', '/poker', '/29']) {
+        testWidgets(
+          'a ${poker ? 'poker' : '29'} room saved and relaunched: Rejoin '
+          'on ${from == '/' ? 'Home' : from} goes straight to $lobby',
+          (tester) async {
+            // What the controller saved, read back as from disk.
+            final saved = ActiveRoom(
+              roomId: 'r',
+              roomCode: code,
+              seat: 1,
+              serverUrl: 'ws://x/ws',
+              joinedAt: DateTime(2026),
+              game: poker ? OnlineGame.poker : OnlineGame.twentyNine,
+            );
+            final h = PokerHarness(
+              activeRoom: ActiveRoom.fromJson(saved.toJson()),
+            );
+            await h.pump(tester);
+            await frames(tester);
+            // Launch opens Home (the picker), never a room route by itself.
+            expect(locationOf(tester), '/');
+            if (from != '/') await goTo(tester, from);
+            final label =
+                'Rejoin room ${code.substring(0, 3)} ${code.substring(3)}';
+            await tester.tap(find.text(label));
+            await frames(tester);
+            // Straight to the right lobby before the room arrives: its own
+            // "Rejoining room…" screen, not the other game's.
+            expect(locationOf(tester), lobby);
+            expect(
+              find.text('Rejoining room ${formatRoomCode(code)}…'),
+              findsOneWidget,
+            );
+            expect(
+              find.byType(PokerLobbyScreen),
+              poker ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.byType(LobbyScreen),
+              poker ? findsNothing : findsOneWidget,
+            );
+            h.fake.emit(
+              h.fake.current.copyWith(
+                resuming: false,
+                room: () => poker ? pokerRoom() : roomWith(),
+              ),
+            );
+            await frames(tester);
+            expect(locationOf(tester), lobby);
+          },
+        );
+      }
     }
   });
 
@@ -504,6 +565,78 @@ void main() {
       expect(byKey('host-change'), findsOneWidget);
       expect(find.textContaining('You are now the host'), findsOneWidget);
     });
+
+    String waitingText(WidgetTester tester) => tester
+        .widget<Text>(
+          find.descendant(
+            of: byKey('poker-waiting'),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+
+    for (final landscape in [false, true]) {
+      testWidgets('my turn but not mine to play: the bar says why '
+          '(${landscape ? 'landscape' : 'portrait'})', (tester) async {
+        // My seat (0) is on turn, but a bot is playing it (away or
+        // disconnected takeover).
+        final s = facingCalls(6);
+        expect(s.turn, 0);
+        final takenOver = playing(
+          seats: [
+            pokerHuman(0, 'Rahul', botControlled: true),
+            pokerHuman(1, 'Priya'),
+            for (var i = 2; i < 6; i++) pokerBot(i),
+          ],
+        );
+        final h = PokerHarness(
+          initial: pokerInRoom(takenOver, poker: pokerMatchOf(s)),
+        );
+        await h.pump(
+          tester,
+          size: landscape ? const Size(844, 390) : const Size(390, 844),
+        );
+        routerOf(tester).go('/proom/555123/table');
+        await frames(tester);
+        expect(find.byType(PokerTableScreen), findsOneWidget);
+        expect(byKey('poker-action-call'), findsNothing);
+        expect(waitingText(tester), 'A bot is playing for you…');
+        expect(find.text('Your turn'), findsNothing);
+        // Alongside the banner with "I'm back".
+        expect(byKey('takeover-banner'), findsOneWidget);
+        expect(byKey('im-back'), findsOneWidget);
+
+        // Back in my hands, but the connection dropped.
+        h.fake.emit(
+          h.fake.current.copyWith(
+            room: () => playing(),
+            connection: ConnectionStatus.reconnecting,
+          ),
+        );
+        await frames(tester, 2);
+        expect(waitingText(tester), 'Waiting to reconnect…');
+
+        // Online, my move on its way.
+        h.fake.emit(
+          h.fake.current.copyWith(
+            connection: ConnectionStatus.online,
+            pending: () => PendingAction(
+              actionId: 'a',
+              expectedVersion: s.stateVersion,
+              pokerMove: const CallMove(),
+            ),
+          ),
+        );
+        await frames(tester, 2);
+        expect(waitingText(tester), 'Sending your move…');
+
+        // Mine to play: the buttons are back.
+        h.fake.emit(h.fake.current.copyWith(pending: () => null));
+        await frames(tester, 2);
+        expect(byKey('poker-waiting'), findsNothing);
+        expect(byKey('poker-action-call'), findsOneWidget);
+      });
+    }
 
     testWidgets('the hand result shows "Ready 1/2"; Continue acks it', (
       tester,

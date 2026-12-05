@@ -71,13 +71,15 @@ final rejoinCodeProvider = NotifierProvider<RejoinCode, String?>(
   RejoinCode.new,
 );
 
-/// The game of [rejoinCodeProvider]'s room, once known (the room screens
-/// set it). Null at launch: the saved room does not record its game, so
-/// "Rejoin room" opens `/room/<code>` and the room guard moves to the poker
-/// routes when the room turns out to be poker.
+/// The game of [rejoinCodeProvider]'s room, or null when unknown. Starts
+/// from the room saved on disk at launch (`ActiveRoom.game`), so "Rejoin
+/// room" opens the right lobby straight away; the room screens keep it
+/// current. Null for saves from before the game was recorded: "Rejoin room"
+/// then opens `/room/<code>` and the room guard moves to the poker routes
+/// if the room turns out to be poker.
 class RejoinGame extends Notifier<OnlineGame?> {
   @override
-  OnlineGame? build() => null;
+  OnlineGame? build() => ref.read(initialActiveRoomProvider)?.game;
 
   void set(OnlineGame? game) {
     if (state != game) state = game;

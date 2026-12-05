@@ -84,6 +84,26 @@ void main() {
       );
     });
 
+    testWidgets('offline, my turn without buttons: "Your turn"', (
+      tester,
+    ) async {
+      final s = facingBetState();
+      final view = PokerEngine.viewFor(s, s.turn!);
+      // No online extras above the table: the plain text.
+      await pumpTable(
+        tester,
+        PokerTableModel(
+          view: view,
+          names: longNames(6, me: s.turn!),
+          legal: PokerLegalActions.none,
+          busy: true,
+        ),
+      );
+      expect(byKey('poker-action-call'), findsNothing);
+      expect(find.text('Your turn'), findsOneWidget);
+      expect(find.text('A bot is playing for you…'), findsNothing);
+    });
+
     testWidgets('a refused move is shown in a SnackBar', (tester) async {
       final commands = await pumpTable(tester, modelOf(facingBetState()));
       commands.refuseWith = 'It is not your turn.';

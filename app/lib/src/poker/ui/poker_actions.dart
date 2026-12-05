@@ -4,6 +4,7 @@ import 'package:poker_engine/poker_engine.dart';
 import '../../ui/theme.dart';
 import '../poker_table_model.dart';
 import '../poker_text.dart';
+import 'poker_table_extras.dart';
 
 /// Plays [move] and shows the reason in a SnackBar if it was refused.
 Future<void> pokerAct(
@@ -21,7 +22,9 @@ Future<void> pokerAct(
 
 /// Fold / Check or Call N / Bet or Raise (which opens [PokerRaisePanel]).
 /// Only the moves in `model.legal` get a button. When it isn't my turn it
-/// says whom we are waiting for.
+/// says whom we are waiting for. On my turn without buttons it says "Your
+/// turn", or why I can't act ([PokerTableExtras.myTurnNote], online: a bot
+/// is playing for me, reconnecting, my move is on its way).
 class PokerActionBar extends StatefulWidget {
   const PokerActionBar({
     super.key,
@@ -58,7 +61,7 @@ class _PokerActionBarState extends State<PokerActionBar> {
       final text = turn == null
           ? ''
           : turn == m.mySeat
-          ? 'Your turn'
+          ? PokerTableExtras.of(context)?.myTurnNote ?? 'Your turn'
           : 'Waiting for ${m.nameOf(turn)}…';
       return SizedBox(
         key: const ValueKey('poker-waiting'),

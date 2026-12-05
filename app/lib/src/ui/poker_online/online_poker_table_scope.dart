@@ -84,11 +84,22 @@ class _OnlinePokerTableScopeState extends ConsumerState<OnlinePokerTableScope> {
           turnDeadline: onlinePokerTurnDeadline(s),
           turnLimit: s.turnLimit,
           resultNote: onlinePokerReadyNote(s),
+          myTurnNote: onlinePokerMyTurnNote(s),
           child: widget.child,
         ),
       ),
     );
   }
+}
+
+/// What the action bar says on my turn when the buttons are off, as on the
+/// 29 table: a bot is playing my seat (next to the "I'm back" banner), the
+/// connection is down, or my move is on its way. Null: "Your turn".
+String? onlinePokerMyTurnNote(OnlineRoomState s) {
+  if (s.mySeatBotControlled) return 'A bot is playing for you…';
+  if (!s.online) return 'Waiting to reconnect…';
+  if (s.busy) return 'Sending your move…';
+  return null;
 }
 
 /// How long "Back online" stays up after a reconnect.

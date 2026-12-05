@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:twentynine/src/online/online_providers.dart';
 import 'package:twentynine/src/online/online_store.dart';
+import 'package:twentynine/src/online/protocol.dart' show OnlineGame;
 
 void main() {
   late Directory dir;
@@ -44,6 +45,60 @@ void main() {
         .map((e) => e.uri.pathSegments.last)
         .toList();
     expect(names, ['identity.json']);
+  });
+
+  test('the active room keeps its game; poker seats up to 10', () async {
+    final store = FileOnlineStore(dir);
+    final poker = ActiveRoom(
+      roomId: 'r_p',
+      roomCode: '555123',
+      seat: 7,
+      serverUrl: 'ws://x/ws',
+      joinedAt: DateTime.utc(2026),
+      game: OnlineGame.poker,
+    );
+    expect(poker.toJson()['game'], 'poker');
+    await store.saveActiveRoom(poker);
+    final r = (await FileOnlineStore(dir).loadActiveRoom())!;
+    expect(r.game, OnlineGame.poker);
+    expect(r.seat, 7);
+    expect(r.toJson(), poker.toJson());
+
+    final tn = ActiveRoom(
+      roomId: 'r_29',
+      roomCode: '482913',
+      seat: 3,
+      serverUrl: 'ws://x/ws',
+      joinedAt: DateTime.utc(2026),
+      game: OnlineGame.twentyNine,
+    );
+    expect(tn.toJson()['game'], '29');
+    await store.saveActiveRoom(tn);
+    expect((await store.loadActiveRoom())!.game, OnlineGame.twentyNine);
+  });
+
+  test('an old save without the game loads with the game unknown', () async {
+    // The shape written before ActiveRoom recorded the game.
+    await File('${dir.path}/active_room.json').writeAsString(
+      '{"roomId":"r_old","roomCode":"482913","seat":1,'
+      '"serverUrl":"ws://x/ws","joinedAt":"2026-12-04T10:00:00.000Z"}',
+    );
+    final r = (await FileOnlineStore(dir).loadActiveRoom())!;
+    expect(r.roomId, 'r_old');
+    expect(r.roomCode, '482913');
+    expect(r.seat, 1);
+    expect(r.game, isNull);
+    expect(r.toJson().containsKey('game'), isFalse);
+    // An unrecognised game (a newer app's) is unknown too, not an error.
+    expect(
+      ActiveRoom.fromJson({
+        'roomId': 'r',
+        'roomCode': '111222',
+        'serverUrl': 'ws://x',
+        'game': 'rummy',
+      })!.game,
+      isNull,
+    );
   });
 
   test('many saves in a row: the last one wins', () async {
