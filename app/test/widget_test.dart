@@ -25,6 +25,11 @@ void main() {
     setScreen(tester, portrait);
     await tester.pumpWidget(appWith(MemoryLocalStore()));
     await tester.pumpAndSettle();
+    // Home is the game picker; nothing to continue.
+    expect(find.byKey(const ValueKey('game-29')), findsOneWidget);
+    expect(find.byKey(const ValueKey('game-poker')), findsOneWidget);
+    expect(find.text('Continue match'), findsNothing);
+    await open29Hub(tester);
     expect(find.text('New match vs bots'), findsOneWidget);
     expect(find.text('Continue match'), findsNothing);
   });
@@ -37,6 +42,7 @@ void main() {
     ).firstWhere((seed) => Rng.derive([seed, 0xD]).nextInt(4) == Seats.west);
     await tester.pumpWidget(seededApp(seed));
     await tester.pumpAndSettle();
+    await open29Hub(tester);
     await tester.tap(find.text('New match vs bots'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Hard'));
@@ -183,6 +189,7 @@ void main() {
             KeyedSubtree(key: ValueKey(seed), child: seededApp(seed)),
           );
           await tester.pumpAndSettle();
+          await open29Hub(tester);
           await tester.tap(find.text('New match vs bots'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Easy'));

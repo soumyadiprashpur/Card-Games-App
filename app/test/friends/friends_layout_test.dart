@@ -61,7 +61,7 @@ void main() {
   });
 
   for (final size in sizes) {
-    testWidgets('Home with a saved match and a saved room fits at $size', (
+    testWidgets('29 hub with a saved match and a saved room fits at $size', (
       tester,
     ) async {
       final h = FriendsHarness(
@@ -74,7 +74,7 @@ void main() {
         ),
       );
       await h.pump(tester, size: size);
-      await goTo(tester, '/');
+      await goTo(tester, '/29');
       for (final label in [
         'Continue match',
         'New match vs bots',

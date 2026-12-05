@@ -9,6 +9,9 @@ import 'ui/friends/friends_providers.dart';
 import 'ui/friends/lobby_screen.dart';
 import 'ui/friends/room_guard.dart';
 import 'ui/home_screen.dart';
+import 'ui/hub/poker_hook.dart';
+import 'ui/hub/poker_hub.dart';
+import 'ui/hub/twenty_nine_hub.dart';
 import 'ui/info_screens.dart';
 import 'ui/table_screen.dart';
 import 'ui/theme.dart';
@@ -19,12 +22,27 @@ GoRouter buildRouter({required bool resumeMatch, bool activeRoom = false}) =>
     GoRouter(
       // A match to go back to (in progress, or its final result unseen) opens
       // straight onto the table, unless an online room is still active: its
-      // timers keep running (a bot takes the seat), so Home comes first, with
-      // "Rejoin room" as its first button. Starting the app never needs the
-      // network.
+      // timers keep running (a bot takes the seat), so Home (the game picker)
+      // comes first, with "Rejoin room" as its first button. Starting the app
+      // never needs the network.
       initialLocation: resumeMatch && !activeRoom ? '/table' : '/',
       routes: [
-        GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
+        // Home is the game picker. The game hubs are its children, so Back
+        // from a hub returns to the picker.
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const HomeScreen(),
+          routes: [
+            GoRoute(path: '29', builder: (_, _) => const TwentyNineHubScreen()),
+            // `/poker` and its children (table, friends, rules): see
+            // ui/hub/poker_hook.dart for how the poker screens plug in.
+            GoRoute(
+              path: 'poker',
+              builder: (_, _) => const PokerHubScreen(),
+              routes: pokerRoutes(),
+            ),
+          ],
+        ),
         GoRoute(path: '/table', builder: (_, _) => const TableScreen()),
         GoRoute(path: '/friends', builder: (_, _) => const FriendsHubScreen()),
         GoRoute(
@@ -103,7 +121,7 @@ class _TwentyNineAppState extends ConsumerState<TwentyNineApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
-    title: '29 Card Game',
+    title: 'Card Games',
     debugShowCheckedModeBanner: false,
     // One royal maroon & gold look in both light and dark system modes.
     theme: Royal.theme(),

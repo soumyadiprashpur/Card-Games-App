@@ -12,7 +12,7 @@ import 'package:twentynine/src/game/game_controller.dart';
 import 'package:twentynine/src/persistence/local_store.dart';
 import 'package:twentynine/src/persistence/saved_match.dart';
 import 'package:twentynine/src/ui/hand_view.dart';
-import 'package:twentynine/src/ui/home_screen.dart';
+import 'package:twentynine/src/ui/hub/twenty_nine_hub.dart';
 import 'package:twentynine/src/ui/last_trick.dart';
 import 'package:twentynine/src/ui/playing_card.dart';
 import 'package:twentynine/src/ui/table_text.dart';
@@ -75,7 +75,7 @@ MatchState allPassed() {
 
 Widget homeWith(SavedMatch? initial) => ProviderScope(
   overrides: testOverrides(MemoryLocalStore(), initial: initial),
-  child: MaterialApp(theme: Royal.theme(), home: const HomeScreen()),
+  child: MaterialApp(theme: Royal.theme(), home: const TwentyNineHubScreen()),
 );
 
 void main() {

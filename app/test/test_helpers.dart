@@ -141,3 +141,10 @@ Future<void> until(bool Function() done, {GameController? ctrl}) async {
   }
   fail('condition never became true');
 }
+
+/// From Home (the game picker), opens the 29 hub: the screen with "New
+/// match vs bots", "Play with friends", Rules, Stats and Settings.
+Future<void> open29Hub(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('game-29')));
+  await tester.pumpAndSettle();
+}

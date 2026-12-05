@@ -12,6 +12,7 @@ import 'package:twentynine/src/ui/friends/friends_providers.dart';
 import 'package:twentynine/src/ui/friends/lobby_screen.dart';
 import 'package:twentynine/src/ui/table_screen.dart';
 
+import '../test_helpers.dart' show open29Hub;
 import 'friends_support.dart';
 
 void main() {
@@ -48,6 +49,8 @@ void main() {
       final h = FriendsHarness(displayName: null);
       await h.pump(tester);
       expect(find.text('Rejoin room 482 913'), findsNothing);
+      await open29Hub(tester);
+      expect(find.text('Rejoin room 482 913'), findsNothing);
       await tester.tap(find.text('Play with friends'));
       await tester.pumpAndSettle();
       expect(find.text('What should friends call you?'), findsOneWidget);
@@ -80,14 +83,18 @@ void main() {
       expect(find.text('Online'), findsOneWidget);
     });
 
-    testWidgets('dismissing the name prompt stays on Home', (tester) async {
+    testWidgets('dismissing the name prompt stays on the 29 hub', (
+      tester,
+    ) async {
       final h = FriendsHarness(displayName: null);
       await h.pump(tester);
+      await open29Hub(tester);
       await tester.tap(find.text('Play with friends'));
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(20, 20)); // outside the sheet
       await tester.pumpAndSettle();
-      expect(locationOf(tester), '/');
+      expect(locationOf(tester), '/29');
+      expect(find.text('New match vs bots'), findsOneWidget);
       expect(h.store.identity!.displayName, isNull);
     });
 
@@ -106,8 +113,16 @@ void main() {
       );
       h.fake.roomOnSuccess = room;
       await h.pump(tester);
-      // Offline buttons are unchanged.
+      // Home (the picker) shows it above the game tiles.
+      expect(find.byKey(const ValueKey('game-29')), findsOneWidget);
+      expect(find.text('Rejoin room 482 913'), findsOneWidget);
+      // The 29 hub too, with its offline buttons unchanged.
+      await open29Hub(tester);
       expect(find.text('New match vs bots'), findsOneWidget);
+      expect(find.text('Rejoin room 482 913'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('hub-back')));
+      await tester.pumpAndSettle();
+      expect(locationOf(tester), '/');
       await tester.tap(find.text('Rejoin room 482 913'));
       await tester.pump();
       await tester.pump();
@@ -243,13 +258,15 @@ void main() {
       expect(isEnabled(tester, buttonWith('Join')), isFalse);
     });
 
-    testWidgets('back to Home closes the idle connection', (tester) async {
+    testWidgets('back to the 29 hub closes the idle connection', (
+      tester,
+    ) async {
       final h = FriendsHarness();
       await h.pump(tester);
       await goTo(tester, '/friends');
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(locationOf(tester), '/');
+      expect(locationOf(tester), '/29');
       expect(h.fake.calls, contains('disconnect'));
     });
   });

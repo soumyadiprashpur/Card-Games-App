@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="29 Card Game"
+        android:label="Card Games"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

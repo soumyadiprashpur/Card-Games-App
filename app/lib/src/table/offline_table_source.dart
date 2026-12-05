@@ -63,5 +63,5 @@ class OfflineMatchCommands implements MatchCommands {
   }
 
   @override
-  void leave(BuildContext context) => context.go('/');
+  void leave(BuildContext context) => context.go('/29');
 }

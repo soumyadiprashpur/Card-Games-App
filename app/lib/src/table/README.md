@@ -110,7 +110,7 @@ normally cover this state before `TableScreen` is shown.
 | `Future<void> retry()` | `GameController.retry` | reconnect now, or resend the pending action |
 | `void clearError()` | `GameController.clearError` | clear the banner |
 | `Future<void> playAgain()` | `newMatch(sameDifficulty)` | `rematchVote` |
-| `void leave(BuildContext)` | `context.go('/')` | confirm during a match, send `leaveRoom`, clear `ActiveRoom`, go to `/friends` |
+| `void leave(BuildContext)` | `context.go('/29')` | confirm during a match, send `leaveRoom`, clear `ActiveRoom`, go to `/friends` |
 
 Every Home button on the table (header, match result, empty table) calls
 `leave(context)`.

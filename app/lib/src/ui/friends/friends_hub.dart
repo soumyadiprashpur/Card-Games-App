@@ -52,7 +52,7 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
   Future<void> _open() async {
     if (!mounted) return;
     if (!await ensureDisplayName(context, ref)) {
-      if (mounted) context.go('/');
+      if (mounted) context.go('/29');
       return;
     }
     if (!mounted) return;
@@ -134,7 +134,7 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
     final s = ref.read(onlineRoomProvider);
     // Not in a room: no need to keep the socket open on Home.
     if (!s.inRoom) _ctrl.disconnect();
-    context.go('/');
+    context.go('/29');
   }
 
   @override

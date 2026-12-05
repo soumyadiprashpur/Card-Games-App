@@ -248,6 +248,7 @@ void main() {
     final h = FriendsHarness(displayName: null);
     await h.pump(tester);
     final semantics = tester.ensureSemantics();
+    await open29Hub(tester);
     await tester.tap(find.byKey(const ValueKey('play-with-friends')));
     await tester.pumpAndSettle();
     final field = find.byKey(const ValueKey('name-field'));

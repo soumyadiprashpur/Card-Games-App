@@ -93,6 +93,7 @@ void main() {
         );
       }
 
+      await open29Hub(tester);
       await tester.tap(find.text('Play with friends'));
       await tester.pump();
       await pumpUntil(() => locationOf(tester) == '/friends', 'the hub');
