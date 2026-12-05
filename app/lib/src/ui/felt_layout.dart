@@ -166,25 +166,37 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
     ];
 
     if (!play) {
-      // Side plates beside the partner; the centre box below them.
-      positionChild(_Id.left, Offset.zero);
-      positionChild(_Id.right, Offset(w - right.width, 0));
+      // Partner at the top; the side plates face each other at the left and
+      // right edges, halfway down the felt; the centre box between them.
       final bottom = hasChild(_Id.slot) ? slotTop - gap : h;
+      final regionTop = partner.height + gap;
+      final mid = (regionTop + bottom) / 2;
+      final plateH = math.max(left.height, right.height);
+      var plateTop = math.max(regionTop, mid - plateH / 2);
+      if (hasChild(_Id.slot)) {
+        plateTop = math.min(plateTop, slotTop - gap - right.height);
+      }
+      if (hasChild(_Id.piles)) {
+        plateTop = math.min(plateTop, pilesTop - gap - left.height);
+      }
+      plateTop = math.max(0, plateTop);
+      positionChild(_Id.left, Offset(0, plateTop));
+      positionChild(_Id.right, Offset(w - right.width, plateTop));
       // The box keeps its full size (its text never shrinks).
       final c = layoutChild(_Id.center, BoxConstraints.loose(size));
       final x = (w - c.width) / 2;
-      // Only the plates above the box count (side plates sit at the edges).
-      final top =
-          math.max(
-            partner.height,
-            math.max(
-              x < left.width ? left.height : 0.0,
-              x + c.width > w - right.width ? right.height : 0.0,
-            ),
-          ) +
-          gap;
+      final besidePlates =
+          x >= left.width + gap && x + c.width <= w - right.width - gap;
+      // Beside the plates the box only has to clear the partner; otherwise
+      // it goes below the plates.
+      final top = besidePlates
+          ? regionTop
+          : math.max(regionTop, plateTop + plateH + gap);
       final double y;
-      if (c.height <= bottom - top) {
+      if (besidePlates && c.height <= bottom - top) {
+        // Centred level with the side plates.
+        y = (mid - c.height / 2).clamp(top, bottom - c.height);
+      } else if (c.height <= bottom - top) {
         // Between the plates and the slot.
         y = top + (bottom - top - c.height) / 2;
       } else if (c.height <= h - top) {
