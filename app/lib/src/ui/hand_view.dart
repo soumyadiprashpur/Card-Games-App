@@ -34,7 +34,7 @@ class HandView extends ConsumerWidget {
 
   /// The smallest portrait card width at which a hand of more than 4
   /// cards is laid out in one row.
-  static const minOneRowCard = 58.0;
+  static const minOneRowCard = 54.0;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

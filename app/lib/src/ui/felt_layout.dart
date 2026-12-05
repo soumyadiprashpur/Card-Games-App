@@ -105,7 +105,7 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
   final double minCard;
 
   static const gap = 6.0;
-  static const maxCard = 90.0;
+  static const maxCard = 68.0;
   static const floorCard = 28.0;
 
   @override

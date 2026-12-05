@@ -229,7 +229,7 @@ class _PortraitTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final v = ctx.view;
     // Short screens get smaller hand cards so the felt keeps room (U12).
-    final maxCard = height < 700 ? 60.0 : (height < 780 ? 76.0 : 90.0);
+    final maxCard = height < 700 ? 56.0 : (height < 780 ? 64.0 : 72.0);
     // A short portrait felt has no room for the double prompt between the
     // seats and the TRUMP slot: ask in the bottom panel instead.
     final doubleInPanel = height < 700 && _doubling(ctx);
@@ -295,7 +295,7 @@ class _LandscapeTable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = ctx.view;
-    final cardW = (height * 0.17).clamp(44.0, 70.0);
+    final cardW = (height * 0.15).clamp(44.0, 60.0);
     // A short phone (740x336 minus its system bars): the rail keeps its
     // status to two single lines.
     final tight = height < 320;

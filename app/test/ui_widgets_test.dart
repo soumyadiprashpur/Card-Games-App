@@ -283,8 +283,8 @@ void main() {
   });
 
   for (final (size, min, max) in const [
-    (Size(360, 740), 76.0, 76.0),
-    (Size(412, 915), 89.5, 90.0),
+    (Size(360, 740), 64.0, 64.0),
+    (Size(412, 915), 72.0, 72.0),
   ]) {
     testWidgets('hand cards are $min-$max wide at $size', (tester) async {
       await openTable(tester, southPrivateWithEastCard(), size: size);
