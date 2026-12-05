@@ -12,7 +12,9 @@ the referee: the app and the server only show what it says.
   holds every chip. That player wins the match.
 - A player who has no chips left after a hand is **out** (busted). If two
   or more players go out in the same hand, the one who started that hand
-  with fewer chips is placed lower.
+  with fewer chips is placed lower. If they started the hand with the same
+  number of chips, the one sitting nearer the button's left (earlier in the
+  dealing order) is placed lower.
 
 ### Blinds
 
@@ -43,7 +45,11 @@ After that, the blinds double every 10 hands.
 
 A player who cannot cover a blind posts everything they have and is
 all-in. If the big blind is short, the other players only need to match the
-biggest blind actually posted.
+biggest blind actually posted (blinds 10/20 with a big blind of only 5: a
+call is 10). A raise must still be at least a full big blind (here, to 30).
+If nobody else can bet against the small blind, it does not act: the hand is
+played out and the part of its blind that the big blind could not match goes
+back to it.
 
 ### The dealer button
 
@@ -122,6 +128,10 @@ may raise; the minimum raise is to 230. Dev just calls. When the action gets
 back to Ann and Ben, they may only call the extra 50 or fold.
 
 Each short all-in is judged on its own.
+
+The same goes for an all-in **bet** smaller than the big blind after the
+flop: players who have already checked may only call or fold, and the
+smallest raise is the all-in amount plus one big blind.
 
 ### Uncalled bets
 
@@ -232,7 +242,12 @@ each, and Finn would still take the side pot alone.
   a row a bot plays the seat until the player taps "I'm back".
 - Everyone still in at showdown shows their cards; you can't muck.
 - The button simply moves to the next player still in the match each hand
-  (no "dead button").
+  (no "dead button"). So when players bust, someone can post the big blind
+  twice in a row (for example when the button busts with three players
+  left).
+- A short big blind is only matched, not topped up: casinos usually make
+  everyone call the full big blind; here a call is the bigger blind actually
+  posted (see "Blinds").
 - If several short all-ins together add up to a full raise, they still don't
   reopen the betting: each one is judged on its own.
 - If you can check, you cannot fold.
