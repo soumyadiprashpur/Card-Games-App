@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../online/online_providers.dart';
+import '../../online/protocol.dart' show OnlineGame;
 
 /// "482913" → "482 913" (grouped 3+3 for reading aloud). Other input is
 /// returned unchanged.
@@ -69,6 +70,47 @@ class RejoinCode extends Notifier<String?> {
 final rejoinCodeProvider = NotifierProvider<RejoinCode, String?>(
   RejoinCode.new,
 );
+
+/// The game of [rejoinCodeProvider]'s room, once known (the room screens
+/// set it). Null at launch: the saved room does not record its game, so
+/// "Rejoin room" opens `/room/<code>` and the room guard moves to the poker
+/// routes when the room turns out to be poker.
+class RejoinGame extends Notifier<OnlineGame?> {
+  @override
+  OnlineGame? build() => null;
+
+  void set(OnlineGame? game) {
+    if (state != game) state = game;
+  }
+}
+
+final rejoinGameProvider = NotifierProvider<RejoinGame, OnlineGame?>(
+  RejoinGame.new,
+);
+
+/// Where "Rejoin room [code]" goes: the poker lobby when the room is known
+/// to be poker, else the 29 lobby route (whose guard follows the room's
+/// game).
+String rejoinLocation(String code, OnlineGame? game) =>
+    game == OnlineGame.poker ? '/proom/$code' : '/room/$code';
+
+/// The share-sheet text for poker room [code].
+String pokerInviteText(String code, {String? linkBase = inviteLinkBase}) {
+  final plain = code.replaceAll(RegExp(r'\s'), '');
+  final lines = <String>[
+    'Join my poker table! \u{2660}',
+    'Room code: ${formatRoomCode(plain)}',
+    if (linkBase != null) ...[
+      'Tap to join: $linkBase/$plain',
+      "(Don't have the app? The link shows where to get it.)",
+    ] else
+      'Open Card Games, tap Poker, then "Play with friends", and enter '
+          'the code.',
+  ];
+  return lines.join('\n');
+}
+
+const pokerInviteSubject = 'Join my poker game';
 
 /// A message for the hub after the app left a room (kicked, room closed,
 /// opened on another device, …). The hub shows it until dismissed.

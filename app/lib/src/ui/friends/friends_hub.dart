@@ -1,5 +1,7 @@
-/// The "Play with friends" hub (`/friends`, docs/friends/app.md §2.2):
-/// your name, Create a room, Join with a code, and the server status.
+/// The "Play with friends" hub (`/friends` for 29, `/poker/friends` for
+/// poker; docs/friends/app.md §2.2): your name, Create a room, Join with a
+/// code, and the server status. A code joins whatever game its room plays:
+/// the hub then opens that game's lobby (`roomLobbyPath`).
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,17 +12,26 @@ import '../../online/online_providers.dart';
 import '../../online/online_room_controller.dart';
 import '../../online/protocol.dart';
 import '../../online/room_socket.dart';
+import '../poker_online/poker_create_sheet.dart';
 import '../theme.dart';
 import 'code_entry.dart';
 import 'friends_providers.dart';
 import 'friends_widgets.dart';
 import 'name_sheet.dart';
+import 'room_guard.dart' show roomLobbyPath;
 
 class FriendsHubScreen extends ConsumerStatefulWidget {
-  const FriendsHubScreen({super.key, this.initialCode});
+  const FriendsHubScreen({
+    super.key,
+    this.initialCode,
+    this.game = OnlineGame.twentyNine,
+  });
 
   /// From `/friends/join?code=…`: filled in and joined once connected.
   final String? initialCode;
+
+  /// Which game "Create a room" makes (and where Back goes).
+  final OnlineGame game;
 
   @override
   ConsumerState<FriendsHubScreen> createState() => _FriendsHubScreenState();
@@ -49,10 +60,15 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
 
   OnlineRoomController get _ctrl => ref.read(onlineRoomProvider.notifier);
 
+  bool get _poker => widget.game == OnlineGame.poker;
+
+  /// The game hub Back returns to.
+  String get _hub => _poker ? '/poker' : '/29';
+
   Future<void> _open() async {
     if (!mounted) return;
     if (!await ensureDisplayName(context, ref)) {
-      if (mounted) context.go('/29');
+      if (mounted) context.go(_hub);
       return;
     }
     if (!mounted) return;
@@ -88,13 +104,24 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
 
   Future<void> _create() async {
     if (_creating || _joining) return;
-    final bots = await showCreateRoomSheet(context);
-    if (bots == null || !mounted) return;
-    setState(() {
-      _creating = true;
-      _createError = null;
-    });
-    final err = await _ctrl.createRoom(bots);
+    final String? err;
+    if (_poker) {
+      final choice = await showPokerCreateSheet(context);
+      if (choice == null || !mounted) return;
+      setState(() {
+        _creating = true;
+        _createError = null;
+      });
+      err = await _ctrl.createPokerRoom(choice.bots, seats: choice.seats);
+    } else {
+      final bots = await showCreateRoomSheet(context);
+      if (bots == null || !mounted) return;
+      setState(() {
+        _creating = true;
+        _createError = null;
+      });
+      err = await _ctrl.createRoom(bots);
+    }
     if (!mounted) return;
     setState(() {
       _creating = false;
@@ -127,14 +154,14 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
     final room = ref.read(onlineRoomProvider).room;
     if (room == null) return;
     ref.read(friendsNoticeProvider.notifier).set(null);
-    context.go('/room/${room.code}');
+    context.go(roomLobbyPath(room.code, game: room.game));
   }
 
   void _back() {
     final s = ref.read(onlineRoomProvider);
     // Not in a room: no need to keep the socket open on Home.
     if (!s.inRoom) _ctrl.disconnect();
-    context.go('/29');
+    context.go(_hub);
   }
 
   @override
@@ -180,7 +207,9 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
         FilledButton.icon(
           icon: const Icon(Icons.meeting_room),
           label: Text('Back to room ${formatRoomCode(state.room!.code)}'),
-          onPressed: () => context.go('/room/${state.room!.code}'),
+          onPressed: () => context.go(
+            roomLobbyPath(state.room!.code, game: state.room!.game),
+          ),
         ),
       ],
     ];
@@ -206,9 +235,11 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
               : _create,
         ),
         const SizedBox(height: 8),
-        const Text(
-          'Invite 1–3 friends. Bots fill the empty seats.',
-          style: TextStyle(fontSize: 14, color: Royal.textSoft),
+        Text(
+          _poker
+              ? 'Pick 2 to 10 players. Bots fill the empty seats.'
+              : 'Invite 1–3 friends. Bots fill the empty seats.',
+          style: const TextStyle(fontSize: 14, color: Royal.textSoft),
         ),
         if (_createError != null) ...[
           const SizedBox(height: 8),
@@ -258,7 +289,7 @@ class _FriendsHubScreenState extends ConsumerState<FriendsHubScreen> {
         appBar: AppBar(
           toolbarHeight: short ? 48 : null,
           leading: BackButton(onPressed: _back),
-          title: const Text('Play with friends'),
+          title: Text(_poker ? 'Poker with friends' : 'Play with friends'),
         ),
         body: SafeArea(
           child: Center(

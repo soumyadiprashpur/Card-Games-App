@@ -11,12 +11,19 @@
 /// |-------------------------------------|-----------------------------|-------------------------|--------|
 /// | `/poker/table/<difficulty>/<seats>` | `table/:difficulty/:seats`  | hub "Play with bots"    | `PokerNewTableScreen`: asks "Start a new match?" over a saved match, starts it, then goes to `/poker/table` |
 /// | `/poker/table`                      | `table`                     | "Continue poker", the launcher above | `PokerTableScreen` (offline) inside `PokerBotsGate` |
-/// | `/poker/friends`                    | `friends`                   | hub "Play with friends" | placeholder (owned by the online work) |
+/// | `/poker/friends`                    | `friends`                   | hub "Play with friends" | `FriendsHubScreen(game: poker)`: create a poker room (2–10 players, bots) or join by code |
 /// | `/poker/rules`                      | `rules`                     | hub "Rules", table Rules button (pushed) | `PokerRulesScreen` |
 ///
 /// `difficulty` is `easy` or `hard`. Offline poker is always 6 players, so
 /// the hub sends `seats` = 6; `PokerTableArgs.fromParams` turns bad values
 /// into the defaults (Easy, 6) and clamps seats to 2..6.
+///
+/// Online poker rooms live outside `/poker` (see `app.dart`):
+/// `/proom/<code>` is the poker lobby (`PokerLobbyScreen`) and
+/// `/proom/<code>/table` the online table (`OnlinePokerTableScope` around
+/// `PokerTableScreen`), both inside a `RoomGuard(game: poker)`. A room
+/// opened on the other game's route (a poker code joined from the 29 hub,
+/// "Rejoin room" at launch) is moved to the right one by the guard.
 ///
 /// The 29 bots pause whenever the location isn't `/table`. The poker bots
 /// run only while the location is exactly `/poker/table` and the app is in
@@ -27,9 +34,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../online/protocol.dart' show OnlineGame;
 import '../../poker/poker_routes.dart';
 import '../../poker/ui/poker_rules_screen.dart';
 import '../../poker/ui/poker_table_screen.dart';
+import '../friends/friends_hub.dart';
 import '../theme.dart';
 import 'hub_back_button.dart';
 
@@ -49,9 +58,9 @@ List<RouteBase> pokerRoutes() => [
   ),
   GoRoute(
     path: PokerRoutes.friendsPath,
-    builder: (_, _) => const PokerComingSoonScreen(
-      title: 'Poker with friends',
-      detail: 'Online poker rooms are on the way.',
+    builder: (_, state) => FriendsHubScreen(
+      game: OnlineGame.poker,
+      initialCode: state.uri.queryParameters['code'],
     ),
   ),
   GoRoute(

@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart' hide Card;
 import 'package:poker_engine/poker_engine.dart';
 
+import '../../ui/seat_plate.dart' show TurnDeadlineRing;
 import '../../ui/theme.dart';
 import '../poker_table_model.dart';
 import '../poker_text.dart';
 import 'poker_card.dart';
+import 'poker_table_extras.dart';
 
 /// What one seat plate shows, worked out from the model (during a hand, or
 /// for the hand result on screen).
@@ -26,6 +28,7 @@ class PokerSeatInfo {
     this.shownCards = const [],
     this.won = 0,
     this.checked = false,
+    this.round = '',
   });
 
   final int seat;
@@ -44,6 +47,11 @@ class PokerSeatInfo {
   final int won;
   final bool checked;
 
+  /// The hand and street (or the result) this is for. Part of the keys of
+  /// switched strip content, so a value seen again on the next street (at
+  /// server speed, within one switch animation) is a new child.
+  final String round;
+
   /// Builds the info for [seat] from [model].
   factory PokerSeatInfo.of(PokerTableModel model, int seat) {
     final v = model.view!;
@@ -60,6 +68,7 @@ class PokerSeatInfo {
         place: model.placeOf(seat),
         shownCards: shown?.cards ?? const [],
         won: r.payouts[seat],
+        round: 'r${r.handNumber}',
       );
     }
     final street = v.phase;
@@ -87,6 +96,7 @@ class PokerSeatInfo {
       out: out,
       place: model.placeOf(seat),
       checked: live && checked,
+      round: '${v.handNumber}-${v.phase.name}',
     );
   }
 }
@@ -246,6 +256,12 @@ class PokerPlateBox extends StatelessWidget {
         : i.folded
         ? _Tag('FOLD', font: f)
         : null;
+    // Online extras (none offline): a connection dot before the name and
+    // the turn countdown ring on the acting plate.
+    final extras = PokerTableExtras.of(context);
+    final link = extras?.linkOf(i.seat);
+    final deadline = i.onTurn ? extras?.turnDeadline : null;
+    final ringSize = (f * 1.3).roundToDouble();
     final box = AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       width: width,
@@ -276,6 +292,14 @@ class PokerPlateBox extends StatelessWidget {
         children: [
           Row(
             children: [
+              if (link != null) ...[
+                PokerLinkDot(
+                  key: ValueKey('poker-link-${i.seat}-${link.name}'),
+                  link: link,
+                  size: metrics == PlateMetrics.compact ? 7 : 8,
+                ),
+                const SizedBox(width: 3),
+              ],
               Expanded(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -319,6 +343,19 @@ class PokerPlateBox extends StatelessWidget {
                 ),
               ),
               if (tag != null) ...[const SizedBox(width: 2), tag],
+              if (deadline != null) ...[
+                const SizedBox(width: 2),
+                SizedBox.square(
+                  key: const ValueKey('poker-turn-ring'),
+                  dimension: ringSize,
+                  child: TurnDeadlineRing(
+                    deadline: deadline,
+                    limit: extras?.turnLimit,
+                    showSeconds: true,
+                    strokeWidth: 2,
+                  ),
+                ),
+              ],
             ],
           ),
         ],
@@ -328,7 +365,8 @@ class PokerPlateBox extends StatelessWidget {
       label:
           '${i.name}, ${i.out ? 'out' : '${i.stack} chips'}'
           '${i.onTurn ? ', to act' : ''}${i.folded ? ', folded' : ''}'
-          '${i.allIn ? ', all in' : ''}',
+          '${i.allIn ? ', all in' : ''}'
+          '${link == PokerSeatLink.off ? ', not connected' : ''}',
       container: true,
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 200),
@@ -401,9 +439,11 @@ class PokerSeatPlate extends StatelessWidget {
             child: ScaleTransition(scale: a, child: child),
           ),
           child: content == null
-              ? const SizedBox.shrink()
+              ? SizedBox.shrink(key: ValueKey('strip-${i.round}-none'))
               : FittedBox(
-                  key: ValueKey('strip-${i.shownCards.isNotEmpty}-${i.bet}'),
+                  key: ValueKey(
+                    'strip-${i.round}-${i.shownCards.isNotEmpty}-${i.bet}',
+                  ),
                   fit: BoxFit.scaleDown,
                   child: content,
                 ),

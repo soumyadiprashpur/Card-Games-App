@@ -57,7 +57,8 @@ class HomeScreen extends ConsumerWidget {
           key: const ValueKey('rejoin-room'),
           icon: const Icon(Icons.replay),
           label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
-          onPressed: () => context.go('/room/$rejoin'),
+          onPressed: () =>
+              context.go(rejoinLocation(rejoin, ref.read(rejoinGameProvider))),
         ),
         gap,
       ],
@@ -82,7 +83,8 @@ class HomeScreen extends ConsumerWidget {
     const tilePoker = GameTile(
       key: ValueKey('game-poker'),
       title: 'Poker',
-      tagline: "Texas Hold'em: you and 5 bots, or up to 10 friends. Play chips.",
+      tagline:
+          "Texas Hold'em: you and 5 bots, or up to 10 friends. Play chips.",
       motif: _ChipsMotif(),
       location: PokerRoutes.hub,
     );

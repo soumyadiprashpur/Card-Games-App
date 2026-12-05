@@ -37,7 +37,11 @@ class PokerFelt extends StatelessWidget {
           ),
           Positioned.fromRect(
             rect: layout.board,
-            child: _Board(cards: board, cardWidth: layout.cardWidth),
+            child: _Board(
+              cards: board,
+              cardWidth: layout.cardWidth,
+              hand: result?.handNumber ?? v.handNumber,
+            ),
           ),
           for (var k = 1; k < v.seats; k++)
             Positioned.fromRect(
@@ -56,22 +60,27 @@ class PokerFelt extends StatelessWidget {
             child: Center(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 250),
+                // Keyed by amount: a raise right after a call switches
+                // chips, so the outgoing and incoming ones differ.
                 child: myInfo.bet > 0
-                    ? PokerBetChip(
-                        key: ValueKey('poker-bet-$me'),
-                        amount: myInfo.bet,
-                        height: layout.myBet.height - 2,
+                    ? KeyedSubtree(
+                        key: ValueKey('my-bet-${myInfo.round}-${myInfo.bet}'),
+                        child: PokerBetChip(
+                          key: ValueKey('poker-bet-$me'),
+                          amount: myInfo.bet,
+                          height: layout.myBet.height - 2,
+                        ),
                       )
                     : myInfo.checked
-                    ? const Text(
+                    ? Text(
                         'Check',
-                        key: ValueKey('my-check'),
-                        style: TextStyle(
+                        key: ValueKey('my-check-${myInfo.round}'),
+                        style: const TextStyle(
                           color: Royal.textSoft,
                           fontStyle: FontStyle.italic,
                         ),
                       )
-                    : const SizedBox.shrink(),
+                    : SizedBox.shrink(key: ValueKey('my-none-${myInfo.round}')),
               ),
             ),
           ),
@@ -149,9 +158,16 @@ class _PotLabel extends StatelessWidget {
 }
 
 class _Board extends StatelessWidget {
-  const _Board({required this.cards, required this.cardWidth});
+  const _Board({
+    required this.cards,
+    required this.cardWidth,
+    required this.hand,
+  });
   final List<PokerCard> cards;
   final double cardWidth;
+
+  /// The hand shown: empty slots of a new hand are new children.
+  final int hand;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -159,19 +175,28 @@ class _Board extends StatelessWidget {
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
     children: [
       for (var i = 0; i < 5; i++)
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          transitionBuilder: (child, a) => FadeTransition(
-            opacity: a,
-            child: ScaleTransition(scale: a, child: child),
+        // A fixed box per card: while the felt resizes, the outgoing card
+        // of a switch may still be the old size.
+        SizedBox(
+          width: cardWidth,
+          height: cardWidth * 1.4,
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(scale: a, child: child),
+            ),
+            child: i < cards.length
+                ? PokerCardFace(
+                    key: ValueKey('board-${cards[i].code}'),
+                    card: cards[i],
+                    width: cardWidth,
+                  )
+                : PokerCardSlot(
+                    key: ValueKey('slot-$hand-$i'),
+                    width: cardWidth,
+                  ),
           ),
-          child: i < cards.length
-              ? PokerCardFace(
-                  key: ValueKey('board-${cards[i].code}'),
-                  card: cards[i],
-                  width: cardWidth,
-                )
-              : PokerCardSlot(key: ValueKey('slot-$i'), width: cardWidth),
         ),
     ],
   );

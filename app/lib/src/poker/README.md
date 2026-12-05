@@ -19,7 +19,9 @@ drive the same screen by overriding two providers.
 | `poker_routes.dart` | `PokerDifficulty`, `PokerTableArgs`, `PokerRoutes` (re-exported by `ui/hub/poker_hook.dart`). |
 | `poker_text.dart` | Chip amounts ("1,250"), ordinals, header text, hand-result lines. |
 | `ui/poker_table_screen.dart` | `PokerTableScreen`, `PokerBotsGate`, `PokerNewTableScreen` (new-match launcher), `pokerContinueButton`. |
-| `ui/poker_felt.dart`, `ui/poker_felt_layout.dart` | The oval, plates, pot, board; seat positions for 2–10 seats, portrait and landscape. |
+| `ui/poker_felt.dart`, `ui/poker_felt_layout.dart` | The oval, plates, pot, board; seat positions for 2–10 seats, portrait and landscape (see "Seat layout"). |
+| `ui/poker_table_extras.dart` | `PokerTableExtras` (InheritedWidget, online only): banner, connection dot per seat, turn ring, "Ready 2/4" note. None offline. |
+| `online_poker_table_source.dart` | `onlinePokerTableModel`, `onlinePokerTableModelProvider`, `OnlinePokerCommands`, `pokerMatchKey`, `plateName` (names cut to 9 characters on plates). The scope and commands provider live in `ui/poker_online/online_poker_table_scope.dart`. |
 | `ui/poker_seat_plate.dart` | `PokerSeatInfo` (what a plate shows), `PokerPlateBox`, `PokerSeatPlate`, `PokerBetChip`, `PokerMarker`. |
 | `ui/poker_actions.dart` | `PokerActionBar` (Fold / Check or Call N / Bet or Raise), `PokerRaisePanel` (presets, slider, "Raise to N"). |
 | `ui/poker_panels.dart` | Hand result, bust ("You finished 4th"), match end ("You won the table!"), watching bar, error banner. |
@@ -33,6 +35,39 @@ always sends 6) asks "Start a new match?" if a saved match is resumable,
 starts the match and replaces itself with `/poker/table`, the offline table
 (wrapped in `PokerBotsGate`). Rules is pushed from the table, so Back returns
 to it.
+
+## Seat layout
+
+`PokerFeltLayout.of(size, seats)` puts the seats at equal steps along an
+ellipse that fills the felt (wider in landscape), starting from me at the
+bottom centre (my bet chip; my plate and cards are under the felt) and
+going clockwise from my left. Two players: the opponent at the top. Six:
+lower-left, upper-left, top, upper-right, lower-right. The steps are equal
+in plate sizes (`max(|dx|/plateW, |dy|/plateH)`), so every pair of
+neighbours has the same clearance; the right half mirrors the left exactly.
+Each plate's strip (bet chip / shown cards) faces the middle. It then picks
+the widest plates (80–124, or 72–104 for 7+ seats) that clear each other
+and leave board cards of at least 32 px; failing that, narrower plates;
+failing that, the opponents are drawn together towards the top (evenly,
+still mirrored). The board and pot take the largest clear spot near the
+centre. Results are cached per size. Tests: `test/poker/poker_layout_test.dart`
+(every count 2–10 at 5 sizes, overlap, on-screen and mirror checks).
+
+## Online (`/proom/<code>/table`)
+
+`OnlinePokerTableScope(child: PokerTableScreen())` (in
+`ui/poker_online/`) overrides the two providers below in a nested
+`ProviderScope` and puts a `PokerTableExtras` above the table: the banner
+(reconnecting / can't reach the server / not connected / host change /
+"I'm back" / back online; above the felt in portrait, at the top of the
+side panel in landscape), green/grey/hollow dots on human plates, the turn
+ring (seconds left) in the stack row of the acting plate, and "Ready n/m"
+under the hand result during the server's hand pause. Continue sends the
+hand ack (`continuePokerResult`). A result the pause has already moved past
+is dropped once it is my turn, so it never eats my turn timer; the match's
+final result stays until Continue. A busted player watches (watching bar,
+Home leaves the room). Play again on the match end is a rematch vote and
+returns to the lobby. There is no `PokerBotsGate` online.
 
 ## Providers (override per route for online)
 

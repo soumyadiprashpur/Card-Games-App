@@ -148,7 +148,8 @@ class TwentyNineHubScreen extends ConsumerWidget {
           key: const ValueKey('rejoin-room'),
           icon: const Icon(Icons.replay),
           label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
-          onPressed: () => context.go('/room/$rejoin'),
+          onPressed: () =>
+              context.go(rejoinLocation(rejoin, ref.read(rejoinGameProvider))),
         ),
         SizedBox(height: short ? 8 : 12),
       ],

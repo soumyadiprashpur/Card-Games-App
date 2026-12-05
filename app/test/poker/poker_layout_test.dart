@@ -1,8 +1,9 @@
-// The poker table at phone sizes with real (Roboto) text widths, for 2, 3,
-// 6 and 10 seats with long-ish names: during a hand with bets out, with the
-// raise panel open, and with a showdown result up. Every plate, card, the
-// pot and the buttons are wholly on screen, nothing overlaps and no text
-// is cut.
+// The poker table at phone sizes with real (Roboto) text widths, for every
+// seat count 2..10 with long-ish names: during a hand with bets out, with
+// the raise panel open, and with a showdown result up. Every plate, card,
+// the pot and the buttons are wholly on screen, nothing overlaps, no text
+// is cut, and the seats are spread evenly around the oval: mirrored
+// left/right, me at the bottom, the middle seat (even counts) at the top.
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Card;
@@ -20,7 +21,7 @@ const sizes = [
   Size(740, 336),
 ];
 
-const seatCounts = [2, 3, 6, 10];
+const seatCounts = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 Finder byKey(String k) => find.byKey(ValueKey(k));
 
@@ -109,6 +110,7 @@ void checkTable(WidgetTester tester, PokerTableModel model, String label) {
       if (e.key != 'my bet') expectApart(felt['my bet']!, e.value, label);
     }
   }
+  expectSymmetric(tester, model, label);
   // Board cards keep a usable size.
   expect(felt['board']!.height, greaterThan(40), reason: '$label board');
   for (final e in find.byType(RichText).evaluate()) {
@@ -117,6 +119,43 @@ void checkTable(WidgetTester tester, PokerTableModel model, String label) {
       p.didExceedMaxLines,
       isFalse,
       reason: '$label cut text: ${p.text.toPlainText()}',
+    );
+  }
+}
+
+/// Seat k places after mine mirrors seat n - k across the board's centre
+/// line; with an even count the seat opposite me is on that line, at the
+/// top.
+void expectSymmetric(WidgetTester tester, PokerTableModel model, String label) {
+  final n = model.seats;
+  final me = model.mySeat;
+  final midX = rectOf(tester, 'poker-board').center.dx;
+  for (var k = 1; k < n; k++) {
+    final a = rectOf(tester, 'poker-seat-${(me + k) % n}');
+    final b = rectOf(tester, 'poker-seat-${(me + n - k) % n}');
+    expect(
+      ((a.center.dx + b.center.dx) / 2 - midX).abs(),
+      lessThan(3),
+      reason: '$label seats +$k/-$k mirror x',
+    );
+    expect(
+      (a.center.dy - b.center.dy).abs(),
+      lessThan(3),
+      reason: '$label seats +$k/-$k mirror y',
+    );
+    if (2 * k < n) {
+      expect(a.center.dx, lessThan(midX), reason: '$label +$k on my left');
+    }
+  }
+  // Going round from my left, the seats climb to the top and come back
+  // down: each one on the left is higher than the one before.
+  for (var k = 2; 2 * k <= n; k++) {
+    final prev = rectOf(tester, 'poker-seat-${(me + k - 1) % n}');
+    final cur = rectOf(tester, 'poker-seat-${(me + k) % n}');
+    expect(
+      cur.center.dy,
+      lessThanOrEqualTo(prev.center.dy + 0.5),
+      reason: '$label seat +$k above +${k - 1}',
     );
   }
 }

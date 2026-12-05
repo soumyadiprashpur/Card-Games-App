@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../friends/friends_providers.dart';
 import '../theme.dart';
 import 'hub_back_button.dart';
 import 'poker_hook.dart';
@@ -109,6 +110,7 @@ class PokerHubScreen extends ConsumerWidget {
     final short = height < 500;
     final compact = !short && height < 700;
     final resume = pokerResumeBanner(context, ref);
+    final rejoin = ref.watch(rejoinCodeProvider);
     final title = <Widget>[
       Text(
         'Poker',
@@ -135,6 +137,17 @@ class PokerHubScreen extends ConsumerWidget {
       ),
     ];
     final actions = <Widget>[
+      // An online room still in play comes first (its timers keep running).
+      if (rejoin != null) ...[
+        FilledButton.icon(
+          key: const ValueKey('rejoin-room'),
+          icon: const Icon(Icons.replay),
+          label: Text('Rejoin room ${formatRoomCode(rejoin)}'),
+          onPressed: () =>
+              context.go(rejoinLocation(rejoin, ref.read(rejoinGameProvider))),
+        ),
+        SizedBox(height: short ? 8 : 12),
+      ],
       if (resume != null) ...[resume, SizedBox(height: short ? 8 : 12)],
       (resume != null ? OutlinedButton.icon : FilledButton.icon)(
         key: const ValueKey('poker-play-bots'),

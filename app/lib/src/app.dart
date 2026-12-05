@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'game/game_controller.dart';
+import 'online/protocol.dart' show OnlineGame;
+import 'poker/ui/poker_table_screen.dart';
 import 'table/online_table_source.dart';
 import 'ui/friends/friends_hub.dart';
 import 'ui/friends/friends_providers.dart';
@@ -13,6 +15,8 @@ import 'ui/hub/poker_hook.dart';
 import 'ui/hub/poker_hub.dart';
 import 'ui/hub/twenty_nine_hub.dart';
 import 'ui/info_screens.dart';
+import 'ui/poker_online/online_poker_table_scope.dart';
+import 'ui/poker_online/poker_lobby_screen.dart';
 import 'ui/table_screen.dart';
 import 'ui/theme.dart';
 
@@ -67,6 +71,29 @@ GoRouter buildRouter({required bool resumeMatch, bool activeRoom = false}) =>
             code: state.pathParameters['code']!,
             onTable: true,
             child: const OnlineTableScope(child: TableScreen()),
+          ),
+        ),
+        // Online poker rooms: the same guard, poker lobby and table. The
+        // guard moves a room to the routes of its game (`room.game`).
+        GoRoute(
+          path: '/proom/:code',
+          builder: (_, state) {
+            final code = state.pathParameters['code']!;
+            return RoomGuard(
+              code: code,
+              onTable: false,
+              game: OnlineGame.poker,
+              child: PokerLobbyScreen(code: code),
+            );
+          },
+        ),
+        GoRoute(
+          path: '/proom/:code/table',
+          builder: (_, state) => RoomGuard(
+            code: state.pathParameters['code']!,
+            onTable: true,
+            game: OnlineGame.poker,
+            child: const OnlinePokerTableScope(child: PokerTableScreen()),
           ),
         ),
         GoRoute(path: '/rules', builder: (_, _) => const RulesScreen()),

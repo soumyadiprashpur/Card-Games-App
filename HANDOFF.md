@@ -3,11 +3,17 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 night): POKER
-- **Pushed:** "Card Games" game picker; `packages/poker_engine` (No-Limit Hold'em sit-and-go, 2–10 seats, Easy/Hard bots, 63 tests); offline poker table (`app/lib/src/poker/**`, always 6 players); online poker on the server (`PokerRoomActor`, protocol `game`/`seats`/`setSeats`/`pokerAction`/`pokerState`, docs/friends/server.md §13) and the app client layer (`onlineRoomProvider` is game-aware: `createPokerRoom`, `playPoker`, ...).
-- **Tests:** engine_29 93, poker_engine 63, server 218, app 707 (twice).
-- **Next:** the online poker UI: the poker lobby (seat count 2–10, bots) in the friends screens, `/poker/friends`, and an `OnlinePokerTableSource` mapping `OnlineRoomState` onto `PokerTableModel`/`PokerCommands` (mapping tables in app/lib/src/online/README.md and app/lib/src/poker/README.md). Then an emulator e2e for poker with `tool/onlineqa`.
-- **Small open points:** the header shows the next hand while a result is on screen; 2-seat tall layout spreads out; no poker stats.
+## ▶▶▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-06): POKER COMPLETE (local)
+- **Pushed:** "Card Games" picker; poker engine (2–10 seats) + Easy/Hard bots (bot audit fixed 4 Hard flaws); offline poker (6 players); online poker: server rooms + app UI (`/poker/friends`, lobby `/proom/:code`, table `/proom/:code/table`, host picks 2–10 seats, bots, setSeats); seats evenly spaced around the oval.
+- **Audits done:** rules (no bugs, fuzzer cross-checked), bots (4 fixes), server (7 fixes incl. stuck table on bad bot move, timeout-save retry for both games, rematch-safe action ids).
+- **Tests:** engine_29 93, poker_engine 128, server 244, app 823 (twice).
+- **Running:** device QA (report only) of 29 + offline poker on the emulator.
+- **Open:**
+  - Manual poker online e2e on the emulator: the script is in the online-poker agent's notes; `tool/onlineqa/friend.dart` is 29-only (needs a poker friend client).
+  - `ActiveRoom` doesn't store the game, so Rejoin at launch briefly shows the 29 rejoin screen.
+  - "Your turn" text shows while a bot plays your seat.
+  - Rare: a lost move resent after a rematch could apply (needs a match tag from the app or increasing versions).
+  - Older items: Oracle deploy, app ID, Firebase sign-in.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶ (older) 2026-12-05, later
 - **HardBot reveal fix:** `revealMargin` 50 → 0 (new `defenderRevealMargin`, also 0). The bot already valued the reveal higher but the margin blocked it (e.g. a bidder holding only trump threw one away face down). Duplicate hands: +36 net over 4000 vs the old bot; missed ruffs in self-play down ~70%. `tool/hard_eval.dart`: new `hvs` mode (hands vs a baseline HardBot), a missed-ruff counter and MISS lines. No public 29 bot code exists to borrow (the Bhoos Smart Bots winners used ISMCTS, the same family as our sampling bot).

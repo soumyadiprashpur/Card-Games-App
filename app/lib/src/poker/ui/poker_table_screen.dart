@@ -15,6 +15,7 @@ import 'poker_felt.dart';
 import 'poker_felt_layout.dart';
 import 'poker_panels.dart';
 import 'poker_seat_plate.dart';
+import 'poker_table_extras.dart';
 
 /// The poker table. Draws only from [pokerTableModelProvider] and acts only
 /// through [pokerCommandsProvider], so the same screen serves the offline
@@ -64,6 +65,7 @@ class PokerTableScreen extends ConsumerWidget {
           height: headerH,
           child: _Header(model: model, commands: commands, oneLine: false),
         ),
+        ?PokerTableExtras.of(context)?.banner,
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -121,6 +123,9 @@ class PokerTableScreen extends ConsumerWidget {
                 ),
                 child: Column(
                   children: [
+                    // Landscape: an online banner heads the side panel, so
+                    // the short felt keeps its height.
+                    ?PokerTableExtras.of(context)?.banner,
                     SizedBox(
                       height: cardW * 1.4,
                       child: _MyRow(model: model, cardWidth: cardW),

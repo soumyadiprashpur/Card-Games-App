@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 import '../../ui/theme.dart';
 import '../poker_table_model.dart';
 import '../poker_text.dart';
+import 'poker_table_extras.dart';
 
 /// The boxed look shared by the result, bust, match-end and error panels.
 class _PanelBox extends StatelessWidget {
@@ -135,7 +136,8 @@ class PokerResultPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = model.currentResult!;
     final count = model.pendingResults.length;
-    final lines = handResultLines(r, model.nameOf, model.placeOf);
+    final note = PokerTableExtras.of(context)?.resultNote;
+    final lines = [...handResultLines(r, model.nameOf, model.placeOf), ?note];
     final more = count > 1 ? ' (1 of $count)' : '';
     final finalHand = count == 1 && model.view!.winner != null
         ? ' · final hand'
