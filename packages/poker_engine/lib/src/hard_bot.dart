@@ -186,21 +186,20 @@ class HardPokerBot extends PokerBot {
       final base = effBB <= 20 ? 2.2 : (isSB && !headsUp ? 3.0 : 2.5);
       if (limpers == 0) {
         if (pct <= open) return betTo(l, (base * bb).round());
-        if (l.canCheck) return const CheckMove();
-        return const FoldMove();
+        return checkOrFold(l);
       }
       if (pct <= open * 0.55) return betTo(l, ((4 + limpers) * bb).round());
       if (l.canCheck) return const CheckMove();
       if (pct <= 0.30 && behind <= 2) return const CallMove();
       if (isSB && pct <= 0.45) return const CallMove();
-      return const FoldMove();
+      return checkOrFold(l);
     }
 
     // Facing a raise.
     final raiser = lastRaise!.seat;
-    if (toCall >= 0.33 * myTotal ||
-        (lastRaise.allIn && toCall > 0.2 * myTotal) ||
-        effBB <= 12) {
+    // All-ins (any size: a tiny one is a price question), big raises and
+    // short stacks are decided by equity against the likely ranges.
+    if (toCall >= 0.33 * myTotal || lastRaise.allIn || effBB <= 12) {
       return _allInDecision(v, l, rng, h, order, myTotal);
     }
     final ip = _postflopIndex(v, me) > _postflopIndex(v, raiser);
@@ -209,9 +208,15 @@ class HardPokerBot extends PokerBot {
           1.0, openPct(_seatsAfter(v, order, raiser), headsUp) * looseFactor);
       if (v.currentBet > (4 + limpers) * bb) rOpen *= 0.7;
       final threeBet = math.max(0.025, rOpen * 0.2);
-      int threeBetSize() =>
-          ((ip ? 3.0 : 3.7) * v.currentBet + callersAfterRaise * v.currentBet)
-              .round();
+      // A 3-bet that would put in 40% of the stack is a shove: raising
+      // that much and folding to a 4-bet would be throwing chips away.
+      int threeBetSize() {
+        final size =
+            ((ip ? 3.0 : 3.7) * v.currentBet + callersAfterRaise * v.currentBet)
+                .round();
+        return size >= 0.4 * myTotal ? myTotal : size;
+      }
+
       if (pct <= threeBet) return betTo(l, threeBetSize());
       if (pct <= threeBet + 0.10 &&
           (h[0] & 3) == (h[1] & 3) &&
@@ -222,7 +227,7 @@ class HardPokerBot extends PokerBot {
       if (me == v.bigBlindSeat && toCall <= 3 * bb) callP = rOpen * 0.9;
       if (toCall > 0.12 * myTotal) callP *= 0.6;
       if (pct <= callP) return const CallMove();
-      return const FoldMove();
+      return checkOrFold(l);
     }
     if (pct <= 0.022) {
       return myTotal / bb <= 60
@@ -230,21 +235,27 @@ class HardPokerBot extends PokerBot {
           : betTo(l, (2.3 * v.currentBet).round());
     }
     if (pct <= 0.065 && toCall <= 0.2 * myTotal) return const CallMove();
-    return const FoldMove();
+    return checkOrFold(l);
   }
 
   /// Seat index in postflop acting order (higher acts later).
   static int _postflopIndex(PokerSeatView v, int seat) =>
       (seat - v.button - 1) % v.seats;
 
-  /// Facing a big raise or an all-in preflop: call (or shove) only with
-  /// enough equity against the likely ranges.
+  /// Facing an all-in, a big raise or a raise when short preflop: call,
+  /// shove or fold by equity against the likely ranges.
   PokerMove _allInDecision(PokerSeatView v, PokerLegalActions l, PokerRng rng,
       List<int> h, List<int> order, int myTotal) {
     final me = v.seat;
+    final bb = v.bigBlind;
     final ranges = <PreRange>[];
+    var liveOpp = 0; // biggest stack among opponents who can still bet
     for (final o in v.inHand) {
-      if (o == me || v.committed[o] <= v.bigBlind) continue;
+      if (o == me) continue;
+      if (!v.allIn[o]) {
+        liveOpp = math.max(liveOpp, v.stacks[o] + v.totalCommitted[o]);
+      }
+      if (v.committed[o] <= bb) continue;
       ranges.add(rangeOf(v, o, order));
     }
     if (ranges.isEmpty) return checkOrCall(l);
@@ -260,9 +271,26 @@ class HardPokerBot extends PokerBot {
     );
     final toCall = v.toCall;
     final potOdds = toCall / (v.potTotal + toCall);
-    if (eq >= potOdds + 0.02) {
-      if (l.canAllIn && eq > 1.25 / (ranges.length + 1) && l.raise != null) {
-        return const AllInMove();
+    final n = ranges.length;
+    final canRaise = l.raise != null && liveOpp > 0;
+    final liveBB = math.min(myTotal, liveOpp) / bb;
+    // Committed: calling would put in a big share of the stack, or the
+    // stack is short. Then raising means all-in, and calling to fold later
+    // wastes chips.
+    final committed = toCall >= 0.25 * myTotal || liveBB <= 15;
+    if (canRaise && eq > 1.25 / (n + 1)) {
+      if (committed) return allIn(l);
+      // Deep behind a small all-in: raise to isolate, don't shove.
+      return betTo(l, math.max(3 * v.currentBet, v.currentBet + 3 * bb));
+    }
+    // Short against a raise that is not all-in: re-steal (shove) with
+    // hands that do well against the raiser's range.
+    if (canRaise && liveBB <= 12 && eq >= 0.95 / (n + 1)) return allIn(l);
+    // Someone can still bet after a call: we may face more action and, deep,
+    // will play the hand out of position on the flop; ask for more equity.
+    if (eq >= potOdds + (liveOpp > 0 ? 0.06 : 0.02)) {
+      if (canRaise && liveBB <= 12 && toCall > 0.2 * myTotal) {
+        return checkOrFold(l); // too much to call and fold later
       }
       return checkOrCall(l);
     }
@@ -358,7 +386,7 @@ class HardPokerBot extends PokerBot {
       return betTo(l, (v.currentBet * 2.7).round());
     }
     if (eq >= need) return checkOrCall(l);
-    return const FoldMove();
+    return checkOrFold(l);
   }
 
   static int? _lastPreflopRaiser(PokerSeatView v) {

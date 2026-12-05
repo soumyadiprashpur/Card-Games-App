@@ -231,6 +231,11 @@ double equityVsRanges({
       final range = ranges[o];
       final act = acts[o];
       var ia = 0, ib = 1;
+      // If no candidate is accepted (tight range, narrowed by actions), use
+      // the most likely one seen rather than whatever was drawn last: a
+      // random hand would make big bets from tight ranges look weak.
+      var bestW = -1.0, bestA = 0, bestB = 1;
+      var accepted = false;
       for (var tries = 0; tries < 60; tries++) {
         ia = rng.nextInt(n);
         ib = rng.nextInt(n - 1);
@@ -244,7 +249,19 @@ double equityVsRanges({
           }
           w *= actLikelihood(act[si], classify(a, b, board, streetCounts[si]));
         }
-        if (w >= 1 || rng.nextDouble() < w) break;
+        if (w >= 1 || rng.nextDouble() < w) {
+          accepted = true;
+          break;
+        }
+        if (w > bestW) {
+          bestW = w;
+          bestA = ia;
+          bestB = ib;
+        }
+      }
+      if (!accepted && bestW >= 0) {
+        ia = bestA;
+        ib = bestB;
       }
       oppCards[o * 2] = work[ia];
       oppCards[o * 2 + 1] = work[ib];
