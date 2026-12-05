@@ -1,0 +1,11 @@
+name: poker_engine
+description: Pure Dart rules engine for No-Limit Texas Hold'em sit-and-go (shared by the app and the server).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0
