@@ -84,7 +84,7 @@ Same style as engine_29: immutable state, `Engine.apply(state, action) -> Accept
   - Same layout rules as 29: test at 360x580, 360x640, 412x915 and 700x284 / 740x336, with nothing cut off or overlapping.
 - **Online:**
   - The protocol gets `game` on create; the server runs a `PokerRoomActor` with the same guarantees (single writer, idempotent actionIds, stale-version rejection, SQLite persistence, timers with bot takeover, reconnect).
-  - Poker seats 2–6; the host picks the seat count and bots.
+  - Poker seats 2–10; the host picks the seat count and bots.
   - The app's friends lobby shows the game, and the poker table works online.
 
 ## Ownership (parallel agents)
