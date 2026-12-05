@@ -5,8 +5,8 @@ the referee: the app and the server only show what it says.
 
 ## 1. The match
 
-- 2 to 6 players. Offline you play against 1–5 bots; online up to 6 people,
-  and the host can fill empty seats with bots.
+- Offline: always 6 players (you and 5 bots). Online: the host picks 2 to 10
+  players, and can fill empty seats with bots.
 - Everyone starts with **1,000 chips**. Chips are play chips only.
 - The match is a **sit-and-go**: you play hand after hand until one player
   holds every chip. That player wins the match.

@@ -62,7 +62,7 @@ void main() {
       () {
     var hands = 0, showdowns = 0, splitPots = 0, sidePots = 0, actions = 0;
     for (var seed = 0; seed < 10000; seed++) {
-      final seats = 2 + seed % 5;
+      final seats = 2 + seed % 9;
       var s = PokerEngine.newMatch(
           matchSeed: seed, config: PokerConfig(seats: seats));
       final total = s.config.totalChips;
@@ -99,7 +99,7 @@ void main() {
   });
 
   test('bot matches at every table size end with one winner', () {
-    for (var seats = 2; seats <= 6; seats++) {
+    for (var seats = 2; seats <= 10; seats++) {
       for (var seed = 0; seed < 4; seed++) {
         final bots = <PokerBot>[
           for (var i = 0; i < seats; i++)

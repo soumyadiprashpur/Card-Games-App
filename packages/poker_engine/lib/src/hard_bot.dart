@@ -73,7 +73,10 @@ class HardPokerBot extends PokerBot {
           2 => 0.42,
           3 => 0.28,
           4 => 0.21,
-          _ => 0.16,
+          5 => 0.16,
+          6 => 0.14,
+          7 => 0.12,
+          _ => 0.10,
         } *
         openScale;
   }
@@ -87,7 +90,10 @@ class HardPokerBot extends PokerBot {
             2 => 0.40,
             3 => 0.30,
             4 => 0.23,
-            _ => 0.18,
+            5 => 0.18,
+            6 => 0.15,
+            7 => 0.13,
+            _ => 0.11,
           };
     return math.min(1.0, base * math.pow(10 / math.max(effBB, 1), 0.7));
   }

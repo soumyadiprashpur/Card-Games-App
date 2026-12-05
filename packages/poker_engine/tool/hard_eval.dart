@@ -3,6 +3,7 @@
 // Usage:
 //   dart run tool/hard_eval.dart hu  <fromSeed> <toSeed> [opp] [param=value ...]
 //   dart run tool/hard_eval.dart six <fromSeed> <toSeed> [opp] [param=value ...]
+//   dart run tool/hard_eval.dart ten <fromSeed> <toSeed> [opp] [param=value ...]  (like six, 10 seats; fair share 10%)
 //   dart run tool/hard_eval.dart deep <fromSeed> <toSeed> [opp] [param=value ...]
 //
 // opp: easy (default) | station | tag | random | hard (a default HardPokerBot;
@@ -105,25 +106,25 @@ void main(List<String> args) {
         if (s.winner == hardSeat) wins++;
       }
     } else {
-      final hardSeat = seed % 6;
-      final bots = List<PokerBot>.filled(6, opp);
+      final n = mode == 'ten' ? 10 : 6;
+      final hardSeat = seed % n;
+      final bots = List<PokerBot>.filled(n, opp);
       bots[hardSeat] = hard;
       final s = playOutPoker(
-          PokerEngine.newMatch(
-              matchSeed: seed, config: const PokerConfig(seats: 6)),
+          PokerEngine.newMatch(matchSeed: seed, config: PokerConfig(seats: n)),
           bots);
       matches++;
       hands += s.handNumber;
       if (s.winner == hardSeat) wins++;
       final out = s.bustOrder.indexOf(hardSeat);
-      placeSum += out < 0 ? 1 : 6 - out;
+      placeSum += out < 0 ? 1 : n - out;
     }
   }
   final rate = 100 * wins / matches;
   print('$mode vs $oppName seeds $from..$to params $params');
   print('RESULT matches=$matches hardWins=$wins (${rate.toStringAsFixed(1)}%) '
       'avgHands=${(hands / matches).toStringAsFixed(1)}'
-      '${mode == 'six' ? ' avgPlace=${(placeSum / matches).toStringAsFixed(2)}' : ''} '
+      '${mode == 'six' || mode == 'ten' ? ' avgPlace=${(placeSum / matches).toStringAsFixed(2)}' : ''} '
       'time=${sw.elapsedMilliseconds}ms');
   hard.report();
 }

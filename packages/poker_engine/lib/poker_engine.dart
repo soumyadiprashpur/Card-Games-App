@@ -1,4 +1,4 @@
-/// Rules engine for No-Limit Texas Hold'em (sit-and-go, 2–6 seats).
+/// Rules engine for No-Limit Texas Hold'em (sit-and-go, 2–10 seats).
 /// See docs/POKER-RULES.md.
 ///
 /// Every public name that could clash with `package:engine_29` carries a

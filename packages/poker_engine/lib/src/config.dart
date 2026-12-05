@@ -28,7 +28,7 @@ class PokerConfig {
   });
 
   static const int minSeats = 2;
-  static const int maxSeats = 6;
+  static const int maxSeats = 10;
 
   /// 10/20 rising every [handsPerLevel] hands. After the last listed level,
   /// each further level doubles the previous one.
@@ -48,7 +48,7 @@ class PokerConfig {
     BlindLevel(1000, 2000),
   ];
 
-  /// Number of seats at the table (2–6). Every seat starts with chips.
+  /// Number of seats at the table (2–10). Every seat starts with chips.
   final int seats;
   final int startingStack;
   final List<BlindLevel> levels;
@@ -60,7 +60,7 @@ class PokerConfig {
   /// Throws [ArgumentError] if the settings are unusable.
   void validate() {
     if (seats < minSeats || seats > maxSeats) {
-      throw ArgumentError.value(seats, 'seats', 'must be 2..6');
+      throw ArgumentError.value(seats, 'seats', 'must be 2..10');
     }
     if (startingStack <= 0) {
       throw ArgumentError.value(startingStack, 'startingStack', 'must be > 0');
