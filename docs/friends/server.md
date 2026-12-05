@@ -208,6 +208,8 @@ Lobby commands (`sit`, `swap`, `start`, …) go through the same mailbox and are
 | `leave` | (none) | Any | `left`, then socket closed by the client |
 | `ping` | `ts:int` (client clock) | Every 10 s | `pong` |
 
+Poker rooms (protocol v1 additions, all optional for 29 clients): `hello.games`, `createRoom.game` / `createRoom.seats`, `setSeats`, `pokerAction`, seats up to 9 in `sit` / `swap` / `joinRoom` / `createRoom.seat`. See **§13**.
+
 ### 4.3 Server → client
 
 | `t` | Fields | Notes |
@@ -222,6 +224,8 @@ Lobby commands (`sit`, `swap`, `start`, …) go through the same mailbox and are
 | `left` | (none) | |
 | `roomClosed` | `reason: "idle"|"expired"|"hostClosed"|"empty"` | |
 | `serverRestarting` | `retryAfterMs` | Reconnect after the delay (with jitter) |
+
+Poker rooms add `room.game`, `room.seatCount`, `seats[].wins` and the `pokerState` message (it replaces `state` there). `room.game` and `room.seatCount` are sent for 29 rooms too (`"29"`, `4`). See **§13**.
 
 ### 4.4 What each client receives (privacy)
 
@@ -625,3 +629,70 @@ Details and screenshots are in `setup-cost-risks.md` §2.
 - Memorystore for Redis pricing: https://cloud.google.com/memorystore/docs/redis/pricing
 
 Pricing figures were checked through search snippets on 2026-12-04, because the pricing pages did not render fully. Confirm them in the Google Cloud pricing calculator before relying on them for billing.
+
+---
+
+## 13. Poker rooms (protocol v1 additions, 2026-12-05)
+
+A room carries a **game type**: `"29"` (the default) or `"poker"` (No-Limit Hold'em sit-and-go, rules in `docs/POKER-RULES.md`, engine `packages/poker_engine`). The game is fixed when the room is created. Everything below is backward compatible: a client that never sends the new fields gets exactly the old 29 behaviour, and a client that does not know `pokerState` / `game` never ends up in a poker room (see `hello.games`).
+
+### 13.1 Client → server
+
+| `t` / field | Type | Meaning |
+|---|---|---|
+| `hello.games?` | list of strings (≤ 8, each ≤ 16 chars) | Games this client can play: `["29","poker"]`. Absent = `["29"]` (every client from before poker). `joinRoom` into a poker room without `"poker"` here answers `error{upgrade_required}` (resuming a room you are already seated in is not affected). |
+| `createRoom.game?` | `"29"` \| `"poker"` | Absent = `"29"` (old clients get 29). Anything else: `bad_request`. |
+| `createRoom.seats?` | int, `PokerConfig.minSeats..maxSeats` (2..10) | Poker only; default **6**. For `"29"` it must be absent or 4 (else `bad_request`). |
+| `createRoom.seat?` | int | 29: 0..3. Poker: 0..`seats-1`. The host's seat (default 0). |
+| `setSeats` | `seats:int` (2..10) | **New.** Poker lobby, host only (`not_host`, `room_in_progress` otherwise; `bad_request` in a 29 room). Changes the seat count before a match (also in the post-match lobby). Growing adds empty seats at the end. **Shrinking moves** every human in a removed seat to the lowest free remaining seat (empty seats first, then seats held by bots, which are dropped); humans keep their order. If there are more humans than the new count it is refused with `room_full` and nothing changes. A finished match's state is dropped (its seats no longer match). Reply: `room` broadcast. |
+| `sit.seat`, `swap.a/b`, `joinRoom.seat?` | int | Parsed up to 9 (`maxSeatIndex`). The room rejects a seat it does not have with `bad_request`; so does a client in no room (exactly as v1 did for seats above 3). |
+| `pokerAction` | `actionId:string` (8–64 chars `[A-Za-z0-9-]`), `expectedVersion:int`, `move:PokerMove JSON` | **New.** Poker rooms only (`bad_request` in a 29 room; `action` is `bad_request` in a poker room). `move` is `PokerMove.toJson()`: `{"type":"fold"}`, `{"type":"check"}`, `{"type":"call"}`, `{"type":"bet","amountTo":40}`, `{"type":"raise","amountTo":120}`, `{"type":"allIn"}`. Amounts are the street total ("raise to"). Reply: `actionResult` (+ `pokerState` broadcast). Same rules as `action`: no seat field (the seat comes from the connection), dedupe by `actionId` (a retry answers `duplicate:true` and is never re-applied; the last 32 accepted ids per seat are persisted, rejected results cached in memory), `stale_version` when `expectedVersion` is not the current version, `not_your_turn`, `illegal_move` (amount outside the legal range, check when facing a bet, …), `seat_bot_controlled`, `match_over`, `storage_unavailable` (retryable). Counts toward the `action` rate limit. |
+| `handAck` | `handNumber:int` | Poker too: the number of the hand whose result was shown (the last of `view.recentHandResults`). |
+| `ready`, `start`, `kick`, `setBots`, `reclaimSeat`, `leave` | unchanged | `setBots` sets the difficulty of the bots that fill every empty seat at `start` (Easy = `EasyPokerBot`, Hard = `HardPokerBot`). `start{botForAbsent}` works as in 29. `skipVote` is `bad_request` in poker (no Skip). |
+
+### 13.2 Server → client
+
+**`room`** (both games):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `game` | `"29"` \| `"poker"` | Always sent (29 rooms: `"29"`). |
+| `seatCount` | int | 4 for 29; 2..10 for poker. `seats` has exactly this many entries. |
+| `seats[].wins?` | int | Poker only (absent for 29 and for empty seats): matches this seat's player has won in the room. It moves with the player on `sit` / `swap` / `setSeats`. |
+| `teamWins` | `[int,int]` | 29 only; always `[0,0]` in a poker room. |
+
+All other `room` fields are unchanged (`hostPlayerId`, `botDifficulty`, `you`, `seats[]`, `matchNo`, `expiresAt?`, `idleClosesAt?`, …).
+
+**`pokerState`** (new; poker rooms only, instead of `state`). Sent per seat after every accepted action, on (re)connect / resync, and while the hand pause runs (ack counts, connects); resyncs keep the version.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `roomId` | string | |
+| `stateVersion` | int | Version of the match (restarts at 0 with every match). |
+| `view` | `PokerSeatView` JSON | `PokerEngine.viewFor(state, mySeat).toJson()`: `seat` (yours), `stateVersion`, `config` (`seats`, `startingStack`, `levels`, `handsPerLevel`), `handNumber`, `phase` (`preflop`/`flop`/`turn`/`river`/`showdown`/`handEnd`/`matchEnd`), `button`, `smallBlindSeat`, `bigBlindSeat`, `smallBlind`, `bigBlind`, `stacks[]`, `busted[]`, `bustOrder[]`, `committed[]` (this street), `totalCommitted[]` (this hand), `folded[]`, `allIn[]`, `board[]` (card codes like `"AS"`, `"TD"`), `myHoleCards[]` (**your** two cards; empty when busted), `turn?`, `currentBet`, `minRaiseTo`, `lastAggressor?`, `pots[]` (`amount`, `eligible[]`), `history[]` (this hand's actions: `seat`, `kind`, `street`, `amountTo`, `added`, `allIn`), `legal` (see below), `lastHandResult?`, `recentHandResults[]` (hands finished by the action that produced this version, oldest first: `handNumber`, `board`, `endedByFold`, `pots[]` with `winners`/`shares`/`handDescription`, `shown[]` (seat, cards, rank — everyone still in at showdown shows), `contributed[]`, `payouts[]`, `stacksAfter[]`, `bustedSeats[]`), `winner?` (at match end). Never other seats' hole cards except inside `shown` of a finished hand; never the deck or the seed. |
+| `legal` | `PokerLegalActions` JSON | `seat`, `canFold`, `canCheck`, `callAmount`, `raise?` (`kind`: `bet`\|`raise`, `min`, `max`: street totals), `presets[]` (`kind`: `halfPot`/`threeQuarterPot`/`pot`/`allIn`, `amountTo`, `move`), `canAllIn`, `allInTo`. **Empty (`PokerLegalActions.none`) unless it is your turn, the room is playing and your seat is human-controlled.** Clients must use this, not `view.legal` (which the engine fills from the state alone). |
+| `turnSeat?` | int | Seat on turn. |
+| `turnDeadline?` | int (epoch ms) | When the human on turn times out: the server then **checks for them if checking is legal, else folds** (`timeout` action `to-<v>`). Null for bots, during the hand pause, and with no human connected. |
+| `turnLimitMs?` | int | Full turn length (30 000), set exactly when `turnDeadline` is. |
+| `pauseUntil?` | int (epoch ms) | The pause after a hand (results on screen): `config.pokerHandPause` (**6 s**, `POKER_HAND_PAUSE_MS`), or until every connected human sent `handAck`. Bots and turn timers wait meanwhile. The next hand is already dealt (the view shows it), and the human on turn may act. |
+| `handAck?` | `{hand, acked[], needed[]}` | Set exactly while `pauseUntil` is: `needed` = connected human seats (busted players included), `acked` ⊆ `needed`. |
+| `serverNow` | int | |
+| `seats[]` | `{seat, control, connected, away}` | As in `state`. |
+
+There is no `events` list: the view's `history` and `recentHandResults` carry what happened.
+
+### 13.3 Room behaviour (PokerRoomActor)
+
+`PokerRoomActor extends RoomActor` (`server/lib/src/room/poker_room_actor.dart`, a `part` of `room_actor.dart`) and shares the mailbox, the commit path, connections, the lobby and the room fan-out; only the game hooks differ. The same `TimerPolicy` drives both games (it reads the match through the game-independent `RoomControl.progress`).
+
+- **Guarantees as in 29:** single writer; the new `Room` (state + dedupe + seats) is committed to the store (with the action log entry) before anything is sent; idempotent `actionId`s; stale versions rejected by the engine; seat from the connection; bots deterministic (`pokerBotAction`).
+- **Persistence:** the room snapshot adds `game: "poker"` and `poker: {state: PokerState JSON, matchNo, startedAtMs}` (29 snapshots are unchanged). SQLite restart-resume works as for 29 (every seat starts disconnected; graces start at load).
+- **Lobby:** sit, swap, kick, ready, host start, `setBots`, `setSeats`, host migration (disconnected host for 60 s in the lobby, or a leaving host → `hostChanged`). Join order: the first free seat.
+- **Timers:** 30 s per action, then check/fold. Two timeouts in a row → `away`, a bot plays the seat until `reclaimSeat`. Disconnect → 60 s grace → a bot plays the seat; when the player is back, the seat returns at the **next hand boundary** (at once during the hand pause, else in the commit that ends the current hand), so the bot never acts for that seat in the new hand.
+- **Busted players** keep their seat and stay room members: they keep receiving `pokerState` (no hole cards, empty `legal`) and are counted for hand acks.
+- **Match end:** the commit of the final action puts the room back in the lobby: the winner's seat gets `wins + 1`, humans who left mid-match lose their seat, every human is `ready:false` (rematch votes, as in 29), and `room.poker` keeps the finished state so the final `pokerState` (phase `matchEnd`, `winner`, the last hand's result) can be re-sent.
+- **Privacy:** only `PokerEngine.viewFor(state, mySeat)` is ever serialized; `PrivacyAuditor` checks every `pokerState` in the tests (exact view, no card except own hole cards, the board and shown cards, `legal` only on your own human-controlled turn).
+
+### 13.4 Tests
+
+`server/test/room/poker_room_test.dart` (fake clock): old-client create → 29; poker create / limits; `hello.games` gate; game-specific messages refused; lobby (seats up to 9, `setSeats` grow/shrink/move/refuse); full matches (10 seats: 3 humans + 7 bots to the end and a rematch; heads-up with resends; 2/3/6/9 seats with Hard bots); idempotent retry, stale, illegal, not your turn; hand pause; busted spectators; timeout check/fold and away + reclaim; a move racing its timeout (exactly one commit); disconnect → takeover → reclaim at the hand boundary; host migration; restart mid-hand from SQLite; privacy negative controls. `server/test/integration/poker_socket_test.dart`: 4 WebSocket clients play a full poker match (6 seats, 2 Hard bots) with a reconnect and the privacy auditor on every frame.

@@ -12,6 +12,7 @@ import 'dart:collection';
 
 import 'package:engine_29/engine_29.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:poker_engine/poker_engine.dart';
 import 'package:uuid/uuid.dart';
 
 import 'online_providers.dart';
@@ -20,17 +21,20 @@ import 'protocol.dart';
 import 'room_socket.dart';
 
 /// A move sent and not yet answered. Resent with the same [actionId].
+/// Exactly one of [move] (29) and [pokerMove] (poker) is set.
 class PendingAction {
   const PendingAction({
     required this.actionId,
     required this.expectedVersion,
-    required this.move,
+    this.move,
+    this.pokerMove,
     this.resends = 0,
     this.accepted = false,
   });
   final String actionId;
   final int expectedVersion;
-  final Move move;
+  final Move? move;
+  final PokerMove? pokerMove;
   final int resends;
 
   /// The server accepted it; input stays locked until the `state` with the
@@ -41,6 +45,7 @@ class PendingAction {
     actionId: actionId,
     expectedVersion: expectedVersion,
     move: move,
+    pokerMove: pokerMove,
     resends: resends + 1,
   );
 
@@ -48,9 +53,67 @@ class PendingAction {
     actionId: actionId,
     expectedVersion: expectedVersion,
     move: move,
+    pokerMove: pokerMove,
     resends: resends,
     accepted: true,
   );
+}
+
+/// The latest authoritative poker snapshot for this seat (poker rooms).
+class OnlinePokerMatch {
+  const OnlinePokerMatch({
+    required this.roomId,
+    required this.matchNo,
+    required this.stateVersion,
+    required this.view,
+    required this.legal,
+    required this.turnSeat,
+    required this.turnDeadline,
+    required this.turnLimitMs,
+    required this.pauseUntil,
+    required this.handAck,
+    required this.serverNow,
+    required this.seats,
+  });
+
+  factory OnlinePokerMatch.from(PokerStateMsg s, int matchNo) =>
+      OnlinePokerMatch(
+        roomId: s.roomId,
+        matchNo: matchNo,
+        stateVersion: s.stateVersion,
+        view: s.view,
+        legal: s.legal,
+        turnSeat: s.turnSeat,
+        turnDeadline: s.turnDeadline,
+        turnLimitMs: s.turnLimitMs,
+        pauseUntil: s.pauseUntil,
+        handAck: s.handAck,
+        serverNow: s.serverNow,
+        seats: List.unmodifiable(s.seats),
+      );
+
+  final String roomId;
+  final int matchNo;
+  final int stateVersion;
+
+  /// My seat's view (`view.seat` = my seat): my hole cards only.
+  final PokerSeatView view;
+
+  /// Raw `pokerState.legal`; prefer [OnlineRoomState.pokerLegal].
+  final PokerLegalActions legal;
+  final int? turnSeat;
+
+  /// Server epoch ms; see [OnlineRoomState.turnDeadlineLocal].
+  final int? turnDeadline;
+  final int? turnLimitMs;
+
+  /// The pause after a hand (server epoch ms), while the results show.
+  final int? pauseUntil;
+  final HandAckStatus? handAck;
+  final int serverNow;
+  final List<SeatStatus> seats;
+
+  bool get matchOver => view.phase == PokerPhase.matchEnd;
 }
 
 /// The latest authoritative match snapshot for this seat.
@@ -211,9 +274,24 @@ class OnlineRoomState {
     this.hostChange,
     this.nextRetryAt,
     this.serverUnreachable = false,
+    this.poker,
+    this.pokerResults = const [],
+    this.pokerHoleCards = const {},
   });
 
   final ConnectionStatus connection;
+
+  /// Poker rooms: the latest poker snapshot (kept after the match ends for
+  /// the results; cleared when you leave). Null in 29 rooms.
+  final OnlinePokerMatch? poker;
+
+  /// Poker: finished hands not yet dismissed with `continuePokerResult()`,
+  /// oldest first (also the final hand after the match ends).
+  final List<PokerHandResult> pokerResults;
+
+  /// Poker: my hole cards per recent hand number (the view already holds
+  /// the next hand's cards when a result shows).
+  final Map<int, List<PokerCard>> pokerHoleCards;
 
   /// Reconnect attempts since the connection was lost (1 for the first
   /// retry, counting up while `reconnecting`); 0 once online again.
@@ -280,6 +358,38 @@ class OnlineRoomState {
     return room!.seats[s].botControlled;
   }
 
+  /// The room plays poker (use [poker], [pokerLegal], [pokerResults]).
+  bool get isPoker => room?.isPoker ?? false;
+
+  /// Poker: no input (offline, a move pending, bot-controlled, a result
+  /// still showing, or not my turn).
+  bool get pokerInputLocked =>
+      !online ||
+      pending != null ||
+      mySeatBotControlled ||
+      pokerResults.isNotEmpty ||
+      (poker?.legal.isEmpty ?? true);
+
+  /// Poker: what the action bar may enable now (the server's list only).
+  PokerLegalActions get pokerLegal =>
+      pokerInputLocked ? PokerLegalActions.none : poker!.legal;
+
+  /// Poker: the hand result to show now, if any.
+  PokerHandResult? get currentPokerResult =>
+      pokerResults.isEmpty ? null : pokerResults.first;
+
+  /// Poker: my hole cards in [currentPokerResult]'s hand, if known.
+  List<PokerCard> get pokerResultHoleCards {
+    final r = currentPokerResult;
+    final me = mySeat;
+    if (r == null || me == null) return const [];
+    return r.shownFor(me)?.cards ?? pokerHoleCards[r.handNumber] ?? const [];
+  }
+
+  /// Poker: the match is over and its last result has been dismissed.
+  bool get pokerMatchOver =>
+      (poker?.matchOver ?? false) && pokerResults.isEmpty;
+
   /// No game input: offline, a move pending, collecting, bot-controlled, or
   /// not my turn.
   bool get inputLocked =>
@@ -295,7 +405,7 @@ class OnlineRoomState {
   /// Display names per seat: the player's name, "Bot" for bot seats, null
   /// for empty seats.
   List<String?> get names => [
-    for (var i = 0; i < 4; i++)
+    for (var i = 0; i < (room?.seats.length ?? 4); i++)
       switch (room?.seats[i]) {
         null => null,
         final s when s.isHuman => s.name,
@@ -312,7 +422,7 @@ class OnlineRoomState {
   /// Connected flag per seat (bots count as connected). All false while
   /// this client is not online (see [seatsConnectionKnown]).
   List<bool> get connected => [
-    for (var i = 0; i < 4; i++)
+    for (var i = 0; i < (room?.seats.length ?? 4); i++)
       switch (room?.seats[i]) {
         _ when !online => false,
         null => false,
@@ -330,7 +440,7 @@ class OnlineRoomState {
   /// The match is over (room back in the lobby) and I have not voted for a
   /// rematch yet: keep showing the match result. `rematch()` votes.
   bool get awaitingRematchVote =>
-      (match?.matchOver ?? false) &&
+      (match?.matchOver ?? poker?.matchOver ?? false) &&
       room?.status == RoomStatus.lobby &&
       !myReady;
 
@@ -350,13 +460,17 @@ class OnlineRoomState {
 
   /// The turn deadline in local epoch ms (for the turn ring), or null.
   int? get turnDeadlineLocal {
-    final d = match?.turnDeadline;
+    final d = match != null ? match!.turnDeadline : poker?.turnDeadline;
     return d == null ? null : d - clockOffsetMs;
   }
 
   /// The full length of the current turn (`state.turnLimitMs`), or null.
   Duration? get turnLimit {
-    final ms = match?.turnDeadline == null ? null : match?.turnLimitMs;
+    final m = match;
+    final p = poker;
+    final ms = m != null
+        ? (m.turnDeadline == null ? null : m.turnLimitMs)
+        : (p?.turnDeadline == null ? null : p?.turnLimitMs);
     return ms == null ? null : Duration(milliseconds: ms);
   }
 
@@ -377,8 +491,9 @@ class OnlineRoomState {
   }
 
   /// Hand-end pause acks ("Ready 2/4"), while the pause runs.
-  HandAckStatus? get handAck =>
-      match?.pauseUntil == null ? null : match?.handAck;
+  HandAckStatus? get handAck => match != null
+      ? (match!.pauseUntil == null ? null : match!.handAck)
+      : (poker?.pauseUntil == null ? null : poker?.handAck);
 
   OnlineRoomState copyWith({
     ConnectionStatus? connection,
@@ -400,7 +515,13 @@ class OnlineRoomState {
     HostChange? Function()? hostChange,
     DateTime? Function()? nextRetryAt,
     bool? serverUnreachable,
+    OnlinePokerMatch? Function()? poker,
+    List<PokerHandResult>? pokerResults,
+    Map<int, List<PokerCard>>? pokerHoleCards,
   }) => OnlineRoomState(
+    poker: poker == null ? this.poker : poker(),
+    pokerResults: pokerResults ?? this.pokerResults,
+    pokerHoleCards: pokerHoleCards ?? this.pokerHoleCards,
     connection: connection ?? this.connection,
     reconnectAttempt: reconnectAttempt ?? this.reconnectAttempt,
     rtt: rtt ?? this.rtt,
@@ -460,6 +581,9 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
   /// The last hand this client acknowledged (`roomId:matchNo:hand`), so a
   /// resync during the same pause does not prompt again.
   String? _ackedHandKey;
+
+  /// Poker hands this client dismissed (`roomId:matchNo:hand`).
+  final Set<String> _pokerDismissed = {};
 
   /// When true, the controller enters [OnlineRoomState.collecting] by itself
   /// right after applying a state that completed a trick, so the following
@@ -562,6 +686,30 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     return _request(CreateRoomMsg(botDifficulty: bots, seat: seat));
   }
 
+  /// Creates a poker room with [seats] seats ([minPokerSeats]..
+  /// [maxPokerSeats], default [defaultPokerSeats]) and sits in it (at
+  /// [seat], default 0). Empty seats get bots of [bots] at start.
+  Future<String?> createPokerRoom(
+    BotDifficulty bots, {
+    int? seats,
+    int? seat,
+  }) async {
+    final err = await _waitOnline();
+    if (err != null) return err;
+    return _request(
+      CreateRoomMsg(
+        botDifficulty: bots,
+        seat: seat,
+        game: OnlineGame.poker,
+        seats: seats,
+      ),
+    );
+  }
+
+  /// Poker lobby, host only: change the number of seats (2–10). Players in
+  /// removed seats move to free seats; "This room is full." if they can't.
+  Future<String?> setSeats(int seats) => _request(SetSeatsMsg(seats: seats));
+
   Future<String?> joinRoom(String code, {int? seat}) async {
     final c = code.replaceAll(RegExp(r'\s'), '');
     if (!RegExp(r'^[0-9]{6}$').hasMatch(c)) {
@@ -640,6 +788,45 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     _set(state.copyWith(pending: () => p, notice: () => null));
     _sendPending();
     return done.future;
+  }
+
+  /// Poker: sends [move] (amounts are street totals). Authoritative, no
+  /// optimistic change; completes with null once accepted, else the text to
+  /// show. Same pending / resend / dedupe rules as [play].
+  Future<String?> playPoker(PokerMove move) {
+    final m = state.poker;
+    if (state.pending != null) return Future.value('Wait for the table.');
+    if (!state.online) return Future.value(_notConnected);
+    if (state.mySeatBotControlled) {
+      return Future.value(friendlyError(ErrorCode.seatBotControlled));
+    }
+    if (state.pokerResults.isNotEmpty) {
+      return Future.value('Wait for the table.');
+    }
+    if (m == null || !m.legal.allows(move)) {
+      return Future.value(friendlyError(ErrorCode.illegalMove));
+    }
+    final p = PendingAction(
+      actionId: const Uuid().v4(),
+      expectedVersion: m.stateVersion,
+      pokerMove: move,
+    );
+    final done = Completer<String?>();
+    _playDone = done;
+    _set(state.copyWith(pending: () => p, notice: () => null));
+    _sendPending();
+    return done.future;
+  }
+
+  /// Poker: dismisses [OnlineRoomState.currentPokerResult] and acks that
+  /// hand to the server (ending its pause early once everyone has).
+  void continuePokerResult() {
+    final list = state.pokerResults;
+    if (list.isEmpty) return;
+    final r = list.first;
+    _pokerDismissed.add(_pokerKey(r.handNumber));
+    _socket.send(HandAckMsg(handNumber: r.handNumber));
+    _set(state.copyWith(pokerResults: List.unmodifiable(list.skip(1))));
   }
 
   /// Acknowledges the hand result (ends the server's hand pause early).
@@ -727,12 +914,19 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     if (p == null || p.accepted) return;
     _resendTimer?.cancel();
     if (!state.online) return; // Resent after the next welcome.
+    final pm = p.pokerMove;
     _socket.send(
-      ActionMsg(
-        actionId: p.actionId,
-        expectedVersion: p.expectedVersion,
-        move: p.move,
-      ),
+      pm != null
+          ? PokerActionMsg(
+              actionId: p.actionId,
+              expectedVersion: p.expectedVersion,
+              move: pm,
+            )
+          : ActionMsg(
+              actionId: p.actionId,
+              expectedVersion: p.expectedVersion,
+              move: p.move!,
+            ),
     );
     _resendTimer = Timer(_t.resendAfter, () {
       final cur = state.pending;
@@ -834,7 +1028,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
           ),
         );
         return;
-      case StateMsg() || ActionResultMsg() || RoomMsg():
+      case StateMsg() || PokerStateMsg() || ActionResultMsg() || RoomMsg():
         if (state.collecting || _queue.isNotEmpty) {
           _queue.add(msg);
           if (!state.collecting) _drain();
@@ -886,6 +1080,9 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
         _completeRequest(msg.re, null);
       case StateMsg():
         _onState(msg);
+        _completeRequest(msg.re, null);
+      case PokerStateMsg():
+        _onPokerState(msg);
         _completeRequest(msg.re, null);
       case ActionResultMsg():
         _onActionResult(msg);
@@ -1002,6 +1199,61 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     }
   }
 
+  String _pokerKey(int hand) =>
+      '${state.poker?.roomId}:${state.poker?.matchNo}:$hand';
+
+  void _onPokerState(PokerStateMsg s) {
+    final cur = state.poker;
+    final matchNo = state.room?.matchNo ?? cur?.matchNo ?? 0;
+    final sameMatch =
+        cur != null &&
+        cur.roomId == s.roomId &&
+        cur.matchNo == matchNo &&
+        !(cur.matchOver && s.stateVersion < cur.stateVersion);
+    if (sameMatch && s.stateVersion < cur.stateVersion) return; // Old.
+    final next = OnlinePokerMatch.from(s, matchNo);
+    // Remember my hole cards per hand (the result of a hand shows after the
+    // next hand has been dealt).
+    final holes = <int, List<PokerCard>>{
+      if (sameMatch) ...state.pokerHoleCards,
+    };
+    if (sameMatch && cur.view.myHoleCards.isNotEmpty) {
+      holes[cur.view.handNumber] = cur.view.myHoleCards;
+    }
+    if (s.view.myHoleCards.isNotEmpty) {
+      holes[s.view.handNumber] = s.view.myHoleCards;
+    }
+    while (holes.length > 6) {
+      holes.remove(holes.keys.reduce((a, b) => a < b ? a : b));
+    }
+    // Queue each finished hand once (also after a resync during the pause),
+    // unless this seat has already acknowledged it.
+    final results = List<PokerHandResult>.of(
+      sameMatch ? state.pokerResults : const <PokerHandResult>[],
+    );
+    final me = state.mySeat;
+    final serverAcked = me != null && (s.handAck?.acked.contains(me) ?? false);
+    _set(state.copyWith(poker: () => next));
+    for (final r in s.view.recentHandResults) {
+      final key = _pokerKey(r.handNumber);
+      final queued = results.any((x) => x.handNumber == r.handNumber);
+      final acked =
+          _pokerDismissed.contains(key) ||
+          (serverAcked && s.handAck?.hand == r.handNumber);
+      if (!queued && !acked) results.add(r);
+    }
+    _set(
+      state.copyWith(
+        pokerResults: List.unmodifiable(results),
+        pokerHoleCards: Map.unmodifiable(holes),
+      ),
+    );
+    final p = state.pending;
+    if (p != null && s.stateVersion > p.expectedVersion) {
+      _resolvePending(null);
+    }
+  }
+
   void _onActionResult(ActionResultMsg r) {
     final p = state.pending;
     if (p == null || r.actionId != p.actionId) return; // Old / duplicate.
@@ -1062,6 +1314,9 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
       state.copyWith(
         room: () => null,
         match: () => null,
+        poker: () => null,
+        pokerResults: const [],
+        pokerHoleCards: const {},
         exit: () => exit,
         resuming: false,
         collecting: false,

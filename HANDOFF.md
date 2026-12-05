@@ -3,10 +3,11 @@
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 evening): POKER
-- **User asked for Poker** (bots Easy/Hard + play with friends) and a generic app name with a game picker. Plan + API contract + agent ownership: `docs/PLAN-poker.md` (No-Limit Hold'em sit-and-go, 2–6 seats, app name "Card Games").
-- **Phase 1 running:** poker engine agent (`packages/poker_engine/**`, `docs/POKER-RULES.md`) and app shell agent (game picker Home, 29 hub, poker hub placeholder, rename).
-- **Phase 2 next:** poker app offline UI (`app/lib/src/poker/**`) and poker online (server `game` field + PokerRoomActor + app wiring). Then verify all suites, push.
+## ▶▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 night): POKER
+- **Pushed:** "Card Games" game picker; `packages/poker_engine` (No-Limit Hold'em sit-and-go, 2–10 seats, Easy/Hard bots, 63 tests); offline poker table (`app/lib/src/poker/**`, always 6 players); online poker on the server (`PokerRoomActor`, protocol `game`/`seats`/`setSeats`/`pokerAction`/`pokerState`, docs/friends/server.md §13) and the app client layer (`onlineRoomProvider` is game-aware: `createPokerRoom`, `playPoker`, ...).
+- **Tests:** engine_29 93, poker_engine 63, server 218, app 707 (twice).
+- **Next:** the online poker UI: the poker lobby (seat count 2–10, bots) in the friends screens, `/poker/friends`, and an `OnlinePokerTableSource` mapping `OnlineRoomState` onto `PokerTableModel`/`PokerCommands` (mapping tables in app/lib/src/online/README.md and app/lib/src/poker/README.md). Then an emulator e2e for poker with `tool/onlineqa`.
+- **Small open points:** the header shows the next hand while a result is on screen; 2-seat tall layout spreads out; no poker stats.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶ (older) 2026-12-05, later
 - **HardBot reveal fix:** `revealMargin` 50 → 0 (new `defenderRevealMargin`, also 0). The bot already valued the reveal higher but the margin blocked it (e.g. a bidder holding only trump threw one away face down). Duplicate hands: +36 net over 4000 vs the old bot; missed ruffs in self-play down ~70%. `tool/hard_eval.dart`: new `hvs` mode (hands vs a baseline HardBot), a missed-ruff counter and MISS lines. No public 29 bot code exists to borrow (the Bhoos Smart Bots winners used ISMCTS, the same family as our sampling bot).

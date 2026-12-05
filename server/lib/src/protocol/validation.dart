@@ -1,6 +1,8 @@
 /// Field validation helpers shared by the message codecs (server.md §8.3).
 library;
 
+import 'package:poker_engine/poker_engine.dart' show PokerConfig;
+
 import 'errors.dart';
 
 final RegExp roomCodePattern = RegExp(r'^[0-9]{6}$');
@@ -9,6 +11,15 @@ final RegExp roomIdPattern = RegExp(r'^r_[a-z2-7]{20}$');
 final RegExp playerIdPattern = RegExp(r'^p[0-9]{1,4}$');
 const int maxExpectedVersion = 1000000;
 const int maxRidLength = 36;
+
+/// Highest seat index any room can have (a 10-seat poker room). 29 rooms
+/// have seats 0..3; the room actor rejects a seat its room does not have.
+const int maxSeatIndex = PokerConfig.maxSeats - 1;
+
+/// The seat index range [ClientMsg.fromJson] accepts by default (protocol
+/// v1 as first published: 29's four seats). The server's own session
+/// parses with [maxSeatIndex].
+const int defaultMaxSeat = 3;
 
 Never bad(String message) =>
     throw ProtocolException(ErrorCode.badRequest, message);
@@ -60,8 +71,8 @@ class Fields {
     return v.cast<String, Object?>();
   }
 
-  int seat(String k) => integer(k, min: 0, max: 3);
-  int? optSeat(String k) => optInt(k, min: 0, max: 3);
+  int seat(String k, {int max = 3}) => integer(k, min: 0, max: max);
+  int? optSeat(String k, {int max = 3}) => optInt(k, min: 0, max: max);
 }
 
 /// JSON nesting depth (a scalar is 0, `{}` is 1).

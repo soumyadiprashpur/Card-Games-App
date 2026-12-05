@@ -40,10 +40,13 @@
 ///   backstop for both and also applies `roomMaxAge`.)
 /// - **No human connected:** no timer runs and no Skip move is made (the
 ///   actor already holds bots).
-/// - **Skip** (§5.6): see [onSkipVote].
+/// - **Skip** (§5.6): see [onSkipVote]. 29 only (poker never offers it).
+///
+/// The policy is game-independent: it reads the match only through
+/// [RoomControl.progress] and loops over `room.seats.length` seats, so the
+/// same class drives 29 rooms and poker rooms (2–10 seats). In poker the
+/// "trick boundary" for a reclaim is the hand boundary (the actor decides).
 library;
-
-import 'package:engine_29/engine_29.dart';
 
 import '../clock/clock.dart';
 import '../protocol/client_messages.dart' show BotDifficulty;
@@ -100,8 +103,8 @@ class TimerPolicy extends RoomPolicy {
   Room get _r => _room.room;
   int get _now => _room.clock.nowMs();
 
-  MatchState? get _state =>
-      _r.status == RoomStatus.playing ? _r.match?.state : null;
+  /// The match in play (29 or poker), or null unless playing.
+  GameProgress? get _state => _room.progress;
 
   String? get _handKey {
     final s = _state;
@@ -111,17 +114,17 @@ class TimerPolicy extends RoomPolicy {
   /// The (match, version, seat) a turn timer should run for now, or null.
   String? _desiredTurnKey() {
     final s = _state;
-    if (s == null || s.phase == Phase.matchEnd) return null;
+    if (s == null || s.over) return null;
     final t = s.turn;
     if (t == null) return null;
     final seat = _r.seats[t];
     if (!seat.isHuman || seat.control != SeatControl.human) return null;
     if (_room.handPauseActive || !_room.anyHumanConnected) return null;
     if (_skipRunning && _skipHand == _handKey) return null;
-    return '${_r.matchNo}:${s.stateVersion}:$t';
+    return '${_r.matchNo}:${s.version}:$t';
   }
 
-  Duration get _turnTimeout => _room.config.turnTimeoutFor(_state!.phase.name);
+  Duration get _turnTimeout => _room.config.turnTimeoutFor(_state!.phase);
 
   // ----------------------------------------------------------------- hooks
 
@@ -131,7 +134,7 @@ class TimerPolicy extends RoomPolicy {
     final now = _now;
     // A room (re)loaded from the store: every seat starts disconnected
     // (§3.5), so each human-controlled seat's grace starts now.
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < _r.seats.length; i++) {
       final s = _r.seats[i];
       if (s.isMember && !room.isConnected(i)) {
         _offlineSince[i] = now;
@@ -147,13 +150,13 @@ class TimerPolicy extends RoomPolicy {
     final next = _r;
 
     // Away after repeated timeouts (not for moves made by a Skip run).
-    final a = info.action;
+    final a = info.actionSeat;
     if (info.source == ActionSource.timeout && a != null && !_skipRunning) {
-      final seat = next.seats[a.seat];
+      final seat = next.seats[a];
       if (seat.isHuman &&
           seat.control == SeatControl.human &&
           seat.timeouts >= _room.config.awayAfterTimeouts) {
-        _room.setSeatControl(a.seat, SeatControl.bot, away: true);
+        _room.setSeatControl(a, SeatControl.bot, away: true);
       }
     }
 
@@ -167,7 +170,7 @@ class TimerPolicy extends RoomPolicy {
     // Votes belong to one hand and only while Skip is offered.
     if (!_skipRunning) {
       final s = _state;
-      if (_handKey != _voteHand || s == null || !Engine.canSkip(s)) {
+      if (_handKey != _voteHand || s == null || !s.canSkip) {
         _votes.clear();
       }
     }
@@ -187,7 +190,7 @@ class TimerPolicy extends RoomPolicy {
     // A seat handed back (pending reclaim) while its player was offline
     // again: run the grace from when they went offline.
     if (s != null) {
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < next.seats.length; i++) {
         final st = next.seats[i];
         if (st.isMember &&
             st.control == SeatControl.human &&
@@ -306,7 +309,7 @@ class TimerPolicy extends RoomPolicy {
     _plannedDeadline = null;
     final s = _state!;
     final seat = s.turn!;
-    final version = s.stateVersion;
+    final version = s.version;
     _turnKey = key;
     _turnDeadline = deadline;
     _turnTimer = _room.clock.timer(Duration(milliseconds: deadline - now), () {
@@ -366,7 +369,7 @@ class TimerPolicy extends RoomPolicy {
   /// Asks the actor to hand every reclaimable seat back at the next trick
   /// boundary (the actor applies it in the boundary commit itself).
   void _requestReclaims() {
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < _r.seats.length; i++) {
       if (!_reclaimable(i)) {
         _reclaiming.remove(i);
       } else if (_reclaiming.add(i)) {
@@ -438,8 +441,7 @@ class TimerPolicy extends RoomPolicy {
     _idleTimer = t;
   }
 
-  bool get _postMatchLobby =>
-      _r.status == RoomStatus.lobby && _r.matchNo > 0;
+  bool get _postMatchLobby => _r.status == RoomStatus.lobby && _r.matchNo > 0;
 
   void _syncPostMatch() {
     if (!_postMatchLobby) {
@@ -459,9 +461,7 @@ class TimerPolicy extends RoomPolicy {
       if (_disposed || !identical(_postMatchTimer, t)) return;
       _postMatchTimer = null;
       _room.enqueue(() async {
-        if (_disposed ||
-            !_postMatchLobby ||
-            _now - _r.updatedAtMs < limit) {
+        if (_disposed || !_postMatchLobby || _now - _r.updatedAtMs < limit) {
           return;
         }
         _room.closeRoom('idle');
@@ -475,7 +475,7 @@ class TimerPolicy extends RoomPolicy {
   /// Seats whose acceptance is required: connected, human-controlled human
   /// seats (bots and bot-controlled seats always accept).
   List<int> _neededSeats() => [
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < _r.seats.length; i++)
           if (_r.seats[i].isHuman &&
               _r.seats[i].control == SeatControl.human &&
               _room.isConnected(i))
@@ -490,7 +490,7 @@ class TimerPolicy extends RoomPolicy {
     if (_skipRunning && _skipHand == _handKey) {
       return {'votes': List.of(_skipNeeded), 'needed': List.of(_skipNeeded)};
     }
-    if (!Engine.canSkip(s)) return null;
+    if (!s.canSkip) return null;
     final votes = _voteHand == _handKey ? (_votes.toList()..sort()) : <int>[];
     return {'votes': votes, 'needed': _neededSeats()};
   }
@@ -513,7 +513,7 @@ class TimerPolicy extends RoomPolicy {
   @override
   Future<void> onSkipVote(int seat, bool accept) async {
     final s = _state;
-    if (_disposed || s == null || !Engine.canSkip(s)) {
+    if (_disposed || s == null || !s.canSkip) {
       throw const ProtocolException(
           ErrorCode.badRequest, 'Skip is not available now.');
     }
@@ -538,7 +538,7 @@ class TimerPolicy extends RoomPolicy {
   bool _maybeStartSkip() {
     if (_skipRunning || _votes.isEmpty) return false;
     final s = _state;
-    if (s == null || _voteHand != _handKey || !Engine.canSkip(s)) return false;
+    if (s == null || _voteHand != _handKey || !s.canSkip) return false;
     final needed = _neededSeats();
     if (!needed.every(_votes.contains)) return false;
     _skipRunning = true;
@@ -558,7 +558,7 @@ class TimerPolicy extends RoomPolicy {
     }
     final t = s.turn;
     if (t == null || _room.handPauseActive || !_room.anyHumanConnected) return;
-    _room.autoMove(t, s.stateVersion,
+    _room.autoMove(t, s.version,
         difficulty: BotDifficulty.easy, countsAsTimeout: false, unpaced: true);
   }
 

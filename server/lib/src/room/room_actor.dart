@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart';
 
 import '../bots/bot_runner.dart';
 import '../clock/clock.dart';
@@ -26,6 +27,8 @@ import 'codes.dart';
 import 'events.dart';
 import 'room_model.dart';
 import 'room_policy.dart';
+
+part 'poker_room_actor.dart';
 
 typedef LogFn = void Function(String message);
 
@@ -230,15 +233,11 @@ class RoomActor implements RoomControl {
         if (_outboxes[uid]?.id != out.id) _attach(uid, out, null, quiet: true);
         switch (msg) {
           case ActionMsg():
-            await _action(
-              seat: seat,
-              actionId: msg.actionId,
-              expectedVersion: msg.expectedVersion,
-              move: msg.move,
-              source: ActionSource.human,
-              replyTo: out,
-              re: msg.rid,
-            );
+            await _onAction(seat, msg, out);
+          case PokerActionMsg():
+            await _onPokerAction(seat, msg, out);
+          case SetSeats():
+            await _setSeats(uid, msg, out);
           case Sit():
             await _sit(seat, msg, out);
           case Swap():
@@ -277,8 +276,25 @@ class RoomActor implements RoomControl {
   bool get handPauseActive => _gate != null;
 
   @override
+  GameProgress? get progress {
+    final s = _room.status == RoomStatus.playing ? _room.match?.state : null;
+    if (s == null) return null;
+    return GameProgress(
+      version: s.stateVersion,
+      turn: s.turn,
+      handNumber: s.handNumber,
+      phase: s.phase.name,
+      over: s.phase == Phase.matchEnd,
+      canSkip: Engine.canSkip(s),
+    );
+  }
+
+  /// A match (current, or finished in the post-match lobby) exists.
+  bool get _hasMatch => _room.match != null;
+
+  @override
   bool get anyHumanConnected {
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < _room.seats.length; i++) {
       if (isConnected(i)) return true;
     }
     return false;
@@ -366,7 +382,7 @@ class RoomActor implements RoomControl {
                 timeouts: control == SeatControl.human ? 0 : cur.timeouts));
         if (await _commitAndNotify(next) != _CommitOutcome.ok) return;
         _broadcastRoom();
-        if (_room.match != null) _broadcastState(const []);
+        if (_hasMatch) _broadcastState(const []);
         _scheduleBot();
       });
 
@@ -544,6 +560,7 @@ class RoomActor implements RoomControl {
       control: s.isEmpty ? 'human' : s.control.name,
       away: s.away,
       leftMatch: s.leftMatch,
+      wins: _room.isPoker && !s.isEmpty ? s.wins : null,
     );
   }
 
@@ -558,7 +575,9 @@ class RoomActor implements RoomControl {
       botDifficulty: _room.botDifficulty.name,
       youPlayerId: seat == null ? null : _room.seats[seat].playerId,
       youSeat: seat,
-      seats: [for (var i = 0; i < 4; i++) _seatView(i)],
+      seats: [for (var i = 0; i < _room.seats.length; i++) _seatView(i)],
+      game: _room.game.wire,
+      seatCount: _room.seatCount,
       teamWins: _room.teamWins,
       matchNo: _room.matchNo,
       expiresAt: _room.createdAtMs + config.roomMaxAge.inMilliseconds,
@@ -646,7 +665,7 @@ class RoomActor implements RoomControl {
 
   HandAckStatus _handAckStatus(_HandGate g) {
     final needed = [
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < _room.seats.length; i++)
         if (isConnected(i)) i
     ];
     return HandAckStatus(
@@ -660,7 +679,7 @@ class RoomActor implements RoomControl {
   }
 
   void _sendState(int seat, Outbox out, {String? re}) {
-    if (_room.match != null) out.send(stateFor(seat, const [], re: re));
+    if (_hasMatch) out.send(stateFor(seat, const [], re: re));
   }
 
   // --------------------------------------------------------------- attach
@@ -706,7 +725,7 @@ class RoomActor implements RoomControl {
 
   String _uniqueName(String name, {int? ignoreSeat}) {
     final taken = {
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < _room.seats.length; i++)
         if (i != ignoreSeat && _room.seats[i].isHuman) _room.seats[i].name
     };
     if (!taken.contains(name)) return name;
@@ -730,18 +749,14 @@ class RoomActor implements RoomControl {
     }
     int? seat;
     if (msg.seat != null) {
+      _requireSeatIndex(msg.seat!);
       if (!_room.seats[msg.seat!].isEmpty) {
         throw const ProtocolException(
             ErrorCode.seatTaken, 'That seat is taken.');
       }
       seat = msg.seat;
     } else {
-      final host = _room.hostSeat;
-      final order = [
-        if (host != null) Seats.partner(host),
-        for (var i = 0; i < 4; i++) i,
-      ];
-      for (final i in order) {
+      for (final i in _joinOrder()) {
         if (_room.seats[i].isEmpty) {
           seat = i;
           break;
@@ -768,8 +783,28 @@ class RoomActor implements RoomControl {
     policy.onConnectionChanged(seat, true);
   }
 
+  /// Seats tried, in order, for a `joinRoom` without a seat. 29: the host's
+  /// partner first.
+  List<int> _joinOrder() {
+    final host = _room.hostSeat;
+    return [
+      if (host != null) Seats.partner(host),
+      for (var i = 0; i < 4; i++) i,
+    ];
+  }
+
+  /// `bad_request` for a seat index this room does not have (the session
+  /// parses seats up to `maxSeatIndex` for every room).
+  void _requireSeatIndex(int seat) {
+    if (seat >= _room.seatCount) {
+      throw const ProtocolException(
+          ErrorCode.badRequest, 'This room has no such seat.');
+    }
+  }
+
   Future<void> _sit(int seat, Sit msg, Outbox out) async {
     _requireLobby();
+    _requireSeatIndex(msg.seat);
     if (msg.seat == seat) {
       out.send(RoomMsg(re: msg.rid, info: roomInfoFor(_room.seats[seat].uid)));
       return;
@@ -786,6 +821,8 @@ class RoomActor implements RoomControl {
   Future<void> _swap(String uid, Swap msg, Outbox out) async {
     _requireLobby();
     _requireHost(uid);
+    _requireSeatIndex(msg.a);
+    _requireSeatIndex(msg.b);
     if (msg.a == msg.b) {
       throw const ProtocolException(
           ErrorCode.badRequest, 'Pick two different seats.');
@@ -828,6 +865,11 @@ class RoomActor implements RoomControl {
     _broadcastRoom(reUid: uid, re: msg.rid);
   }
 
+  /// `setSeats` (poker rooms only; see [PokerRoomActor]).
+  Future<void> _setSeats(String uid, SetSeats msg, Outbox out) async =>
+      throw const ProtocolException(
+          ErrorCode.badRequest, 'Only a poker room can change its seats.');
+
   Future<void> _ready(int seat, Ready msg, Outbox out) async {
     _requireLobby();
     final next =
@@ -842,7 +884,7 @@ class RoomActor implements RoomControl {
     // Offline humans block the start unless the host asked for a bot in
     // their seats (`botForAbsent`); connected humans must be ready.
     final absent = <int>{};
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < _room.seats.length; i++) {
       final s = _room.seats[i];
       if (!s.isHuman || s.uid == uid) continue;
       if (!isConnected(i) && msg.botForAbsent) {
@@ -874,24 +916,16 @@ class RoomActor implements RoomControl {
               timeouts: 0,
               pendingReclaim: false),
     ];
-    final firstDealer = _room.match == null
-        ? ids.firstDealer()
-        : (_room.match!.firstDealer + 1) % 4;
-    final state =
-        Engine.newMatch(matchSeed: ids.matchSeed(), firstDealer: firstDealer);
     final matchNo = _room.matchNo + 1;
-    final next = _room.copyWith(
-      status: RoomStatus.playing,
-      seats: seats,
-      nextPlayerNo: playerNo,
-      match: ActiveMatch(
-          state: state,
+    final next = _withNewMatch(
+        _room.copyWith(
+          status: RoomStatus.playing,
+          seats: seats,
+          nextPlayerNo: playerNo,
           matchNo: matchNo,
-          startedAtMs: _now,
-          firstDealer: firstDealer),
-      matchNo: matchNo,
-      dedupe: const [[], [], [], []],
-    );
+          dedupe: [for (final _ in seats) <DedupeEntry>[]],
+        ),
+        matchNo);
     if (!await _commitLobby(next)) return;
     _rejected.clear();
     lastPrevState = null;
@@ -903,10 +937,26 @@ class RoomActor implements RoomControl {
     _scheduleBot();
   }
 
+  /// [r] (already `playing`, seats filled) with a fresh match.
+  Room _withNewMatch(Room r, int matchNo) {
+    final firstDealer = _room.match == null
+        ? ids.firstDealer()
+        : (_room.match!.firstDealer + 1) % 4;
+    final state =
+        Engine.newMatch(matchSeed: ids.matchSeed(), firstDealer: firstDealer);
+    return r.copyWith(
+      match: ActiveMatch(
+          state: state,
+          matchNo: matchNo,
+          startedAtMs: _now,
+          firstDealer: firstDealer),
+    );
+  }
+
   Room? _withMigratedHost(Room r) {
     int? best;
     bool bestConnected = false;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < r.seats.length; i++) {
       final s = r.seats[i];
       if (!s.isMember || s.uid == r.hostUid) continue;
       final c = _outboxes.containsKey(s.uid);
@@ -982,9 +1032,12 @@ class RoomActor implements RoomControl {
 
   /// Hands [seat] back now if at a trick boundary, else sets
   /// `pendingReclaim` (applied in `_action` when the trick completes).
+  /// Whether a reclaim can hand the seat back now (29: between tricks).
+  bool get _atReclaimBoundary => _room.match!.state.currentTrick.isEmpty;
+
   Future<void> _reclaimCommit(int seat, {String? reUid, String? re}) async {
     final s = _room.seats[seat];
-    final atBoundary = _room.match!.state.currentTrick.isEmpty;
+    final atBoundary = _atReclaimBoundary;
     final next = _room.withSeat(
         seat,
         atBoundary
@@ -1011,7 +1064,7 @@ class RoomActor implements RoomControl {
   /// The hand-pause ack count changed ("Ready 2/4"): re-send the current
   /// `state` (same version, no commit) to every seat but [except].
   void _broadcastHandAck({String? except}) {
-    if (_room.match == null) return;
+    if (!_hasMatch) return;
     _outboxes.forEach((uid, out) {
       final seat = _room.seatOf(uid);
       if (uid != except && seat != null) _sendState(seat, out);
@@ -1021,16 +1074,20 @@ class RoomActor implements RoomControl {
   void _checkGate() {
     final g = _gate;
     if (g == null) return;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < _room.seats.length; i++) {
       if (isConnected(i) && !g.acked.contains(i)) return;
     }
     _endGate();
   }
 
+  /// The longest pause after a hand.
+  Duration get _handPauseLength => config.handPause;
+
   void _startGate(int handNumber) {
     _cancelGate();
-    final g = _HandGate(handNumber, _now + config.handPause.inMilliseconds);
-    g.timer = clock.timer(config.handPause, () {
+    final pause = _handPauseLength;
+    final g = _HandGate(handNumber, _now + pause.inMilliseconds);
+    g.timer = clock.timer(pause, () {
       _run(() async {
         if (identical(_gate, g)) _endGate();
       });
@@ -1050,6 +1107,22 @@ class RoomActor implements RoomControl {
     policy.onHandPauseEnded();
     _scheduleBot();
   }
+
+  /// `action` (a 29 move).
+  Future<void> _onAction(int seat, ActionMsg msg, Outbox out) => _action(
+        seat: seat,
+        actionId: msg.actionId,
+        expectedVersion: msg.expectedVersion,
+        move: msg.move,
+        source: ActionSource.human,
+        replyTo: out,
+        re: msg.rid,
+      );
+
+  /// `pokerAction` (poker rooms only; see [PokerRoomActor]).
+  Future<void> _onPokerAction(int seat, PokerActionMsg msg, Outbox out) async =>
+      throw const ProtocolException(
+          ErrorCode.badRequest, 'This room does not play poker.');
 
   ErrorCode _rejectCode(RejectCode c) => switch (c) {
         RejectCode.wrongVersion => ErrorCode.staleVersion,
@@ -1265,7 +1338,8 @@ class RoomActor implements RoomControl {
   }
 
   bool _sameControl(List<Seat> a, List<Seat> b) {
-    for (var i = 0; i < 4; i++) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
       if (a[i].control != b[i].control || a[i].away != b[i].away) return false;
     }
     return true;

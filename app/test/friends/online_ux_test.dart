@@ -225,7 +225,7 @@ void main() {
       await h.pump(tester);
       expect(locationOf(tester), '/');
       final rejoin = find.byKey(const ValueKey('rejoin-room'));
-      final cont = find.text('Continue match');
+      final cont = find.text('Continue 29');
       expect(rejoin, findsOneWidget);
       expect(cont, findsOneWidget);
       expect(

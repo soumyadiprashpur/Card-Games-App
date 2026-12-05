@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'online_store.dart';
+import 'protocol.dart' show supportedGames;
 import 'room_socket.dart';
 
 /// `SERVER_URL` from `--dart-define`, else the Android emulator's alias for
@@ -93,6 +94,7 @@ final roomSocketFactoryProvider = Provider<RoomSocketFactory>((ref) {
     appVersion: version,
     displayName: () => _nameFor(ref),
     resume: resume,
+    games: supportedGames,
   );
 });
 

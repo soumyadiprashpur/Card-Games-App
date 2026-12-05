@@ -57,7 +57,7 @@ void main() {
     testWidgets('opens first, with nothing to resume', (tester) async {
       await FriendsHarness().pump(tester);
       expectPicker(tester);
-      expect(find.text('Continue match'), findsNothing);
+      expect(find.text('Continue 29'), findsNothing);
       expect(find.byKey(const ValueKey('rejoin-room')), findsNothing);
       // The 29 buttons live in the 29 hub.
       expect(find.text('New match vs bots'), findsNothing);
@@ -122,7 +122,7 @@ void main() {
       await tester.pumpAndSettle();
       expectPicker(tester);
       final rejoin = find.byKey(const ValueKey('rejoin-room'));
-      final cont = find.text('Continue match');
+      final cont = find.text('Continue 29');
       expect(rejoin, findsOneWidget);
       expect(cont, findsOneWidget);
       final top29 = tester.getTopLeft(find.byKey(const ValueKey('game-29')));
@@ -141,7 +141,7 @@ void main() {
       // No online room: the saved match opens straight on the table.
       expect(locationOf(tester), '/table');
       await goTo(tester, '/');
-      await tester.tap(find.text('Continue match'));
+      await tester.tap(find.text('Continue 29'));
       await tester.pumpAndSettle();
       expect(locationOf(tester), '/table');
       expect(find.textContaining('Hand 1'), findsOneWidget);
@@ -184,47 +184,51 @@ void main() {
       ).pump(tester);
       await tester.pumpAndSettle();
       expectPicker(tester);
-      expect(find.text('Continue match'), findsNothing);
+      expect(find.text('Continue 29'), findsNothing);
     });
   });
 
-  group('poker hub (placeholder hook)', () {
+  group('poker hub', () {
     Future<void> openBots(WidgetTester tester) async {
       await FriendsHarness().pump(tester);
       await tapKey(tester, 'game-poker');
       await tapKey(tester, 'poker-play-bots');
     }
 
-    testWidgets('Play with bots defaults to 6 players', (tester) async {
-      await openBots(tester);
-      expect(find.text('Players (you + 5 bots)'), findsOneWidget);
-      final six = tester.widget<ChoiceChip>(
-        find.byKey(const ValueKey('poker-seats-6')),
-      );
-      expect(six.selected, isTrue);
-      await tapKey(tester, 'poker-difficulty-easy');
-      expect(locationOf(tester), '/poker/table/easy/6');
-      expect(find.text('Poker table coming soon'), findsOneWidget);
-      expect(find.text('Easy bots · 6 players'), findsOneWidget);
-      // Back: the poker hub, then the picker.
-      await tapKey(tester, 'hub-back');
+    /// Leaves a poker table for the hub (its bots stop).
+    Future<void> leaveTable(WidgetTester tester) async {
+      await tapKey(tester, 'poker-back');
       expect(locationOf(tester), PokerRoutes.hub);
-      expect(find.byKey(const ValueKey('poker-play-bots')), findsOneWidget);
-      await tapKey(tester, 'hub-back');
-      expectPicker(tester);
-    });
+    }
 
-    testWidgets('Play with bots sends the chosen level and seat count', (
+    testWidgets('Play with bots asks only for the level (6 players)', (
       tester,
     ) async {
       await openBots(tester);
-      await tapKey(tester, 'poker-seats-2');
-      expect(find.text('Players (you + 1 bot)'), findsOneWidget);
-      await tapKey(tester, 'poker-seats-3');
-      expect(find.text('Players (you + 2 bots)'), findsOneWidget);
+      expect(find.text('6 players: you and 5 bots.'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      await tapKey(tester, 'poker-difficulty-easy');
+      // The launcher starts the match, then the table replaces it.
+      expect(locationOf(tester), PokerRoutes.table);
+      expect(find.byKey(const ValueKey('poker-board')), findsOneWidget);
+      for (var s = 0; s < 6; s++) {
+        expect(find.byKey(ValueKey('poker-plate-$s')), findsOneWidget);
+      }
+      expect(find.textContaining('Easy bots'), findsOneWidget);
+      // Back: the poker hub (now offering Continue poker), then the picker.
+      await leaveTable(tester);
+      expect(find.byKey(const ValueKey('continue-poker')), findsOneWidget);
+      await tapKey(tester, 'hub-back');
+      expectPicker(tester);
+      expect(find.byKey(const ValueKey('continue-poker')), findsOneWidget);
+    });
+
+    testWidgets('Hard opens a Hard table', (tester) async {
+      await openBots(tester);
       await tapKey(tester, 'poker-difficulty-hard');
-      expect(locationOf(tester), '/poker/table/hard/3');
-      expect(find.text('Hard bots · 3 players'), findsOneWidget);
+      expect(locationOf(tester), PokerRoutes.table);
+      expect(find.textContaining('Hard bots'), findsOneWidget);
+      await leaveTable(tester);
     });
 
     testWidgets('cancelling the bots dialog stays on the hub', (tester) async {
@@ -232,7 +236,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(locationOf(tester), PokerRoutes.hub);
-      expect(find.text('Players (you + 5 bots)'), findsNothing);
+      expect(find.text('6 players: you and 5 bots.'), findsNothing);
     });
 
     testWidgets('Play with friends and Rules open their routes', (
@@ -282,10 +286,11 @@ void main() {
     ) async {
       await FriendsHarness().pump(tester);
       await goTo(tester, '/poker/table/hard/4');
-      expect(find.text('Hard bots · 4 players'), findsOneWidget);
-      await goTo(tester, '/poker/table/insane/9');
-      expect(find.text('Easy bots · 6 players'), findsOneWidget);
-      await tapKey(tester, 'hub-back');
+      expect(locationOf(tester), PokerRoutes.table);
+      expect(find.textContaining('Hard bots'), findsOneWidget);
+      expect(find.byKey(const ValueKey('poker-plate-3')), findsOneWidget);
+      expect(find.byKey(const ValueKey('poker-plate-4')), findsNothing);
+      await tapKey(tester, 'poker-back');
       expect(locationOf(tester), PokerRoutes.hub);
     });
   });

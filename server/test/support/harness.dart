@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:cardgame_server/cardgame_server.dart';
 import 'package:cardgame_server/testing.dart';
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart' show PokerBot;
 import 'package:test/test.dart';
 
 /// Everything a room test needs, wired with fake time, a seeded RNG, the
@@ -13,13 +14,16 @@ class Harness {
     this.config = ServerConfig.test,
     InMemoryRoomStore? store,
     Bot Function(BotDifficulty)? botFor,
+    PokerBot Function(BotDifficulty)? pokerBotFor,
     this.audit = true,
     FakeClock? clock,
     RoomPolicy Function()? policyFactory,
   })  : clock = clock ?? FakeClock(),
         store = store ?? InMemoryRoomStore(),
         rng = Random(seed) {
-    bots = InlineBotRunner(botFor: botFor ?? fastTestBot);
+    bots = InlineBotRunner(
+        botFor: botFor ?? fastTestBot,
+        pokerBotFor: pokerBotFor ?? fastTestPokerBot);
     registry = RoomRegistry(
       store: this.store,
       bots: bots,

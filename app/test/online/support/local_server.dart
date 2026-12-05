@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:twentynine/src/online/online_providers.dart';
 import 'package:twentynine/src/online/online_room_controller.dart';
 import 'package:twentynine/src/online/online_store.dart';
+import 'package:twentynine/src/online/protocol.dart' show supportedGames;
 import 'package:twentynine/src/online/room_socket.dart';
 
 /// Fast pacing for real-time socket tests.
@@ -30,6 +31,7 @@ const srv.ServerConfig fastConfig = srv.ServerConfig(
   trickHold: Duration(milliseconds: 1),
   revealPause: Duration(milliseconds: 1),
   handPause: Duration(milliseconds: 60),
+  pokerHandPause: Duration(milliseconds: 60),
 );
 
 const srv.NetLimits fastLimits = srv.NetLimits(
@@ -141,7 +143,10 @@ class LocalServer {
     app = srv.buildServer(
       config,
       store: store,
-      bots: srv.InlineBotRunner(botFor: srvt.fastTestBot),
+      bots: srv.InlineBotRunner(
+        botFor: srvt.fastTestBot,
+        pokerBotFor: srvt.fastTestPokerBot,
+      ),
       ids: srv.IdGenerator(Random(_seed++)),
       limits: fastLimits,
       logger: srv.ServerLogger(sink: (_) {}),
@@ -234,6 +239,7 @@ class TestClient {
                 max: Duration(milliseconds: 300),
               ),
               pingInterval: const Duration(seconds: 2),
+              games: supportedGames,
             );
             s.debugOnFrame = frames.add;
             return s;

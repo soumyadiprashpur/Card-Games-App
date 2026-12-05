@@ -1,4 +1,4 @@
-/// The poker hub (`/poker`): Play with bots (Easy/Hard and 2..6 players),
+/// The poker hub (`/poker`): Play with bots (Easy/Hard; you plus 5 bots),
 /// Play with friends and Rules. The buttons open the routes in
 /// `poker_hook.dart`, where the poker game plugs in.
 library;
@@ -11,22 +11,16 @@ import '../theme.dart';
 import 'hub_back_button.dart';
 import 'poker_hook.dart';
 
-/// Asks for the table size and the bot level. Null when dismissed.
+/// Asks for the bot level (offline poker is always you plus 5 bots). Null
+/// when dismissed.
 Future<PokerTableArgs?> showPokerBotsDialog(BuildContext context) =>
     showDialog<PokerTableArgs>(
       context: context,
       builder: (_) => const _PokerBotsDialog(),
     );
 
-class _PokerBotsDialog extends StatefulWidget {
+class _PokerBotsDialog extends StatelessWidget {
   const _PokerBotsDialog();
-
-  @override
-  State<_PokerBotsDialog> createState() => _PokerBotsDialogState();
-}
-
-class _PokerBotsDialogState extends State<_PokerBotsDialog> {
-  int _seats = PokerTableArgs.defaultSeats;
 
   @override
   Widget build(BuildContext context) {
@@ -41,32 +35,11 @@ class _PokerBotsDialogState extends State<_PokerBotsDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Play with bots', style: theme.dialogTheme.titleTextStyle),
-              const SizedBox(height: 12),
-              Text(
-                'Players (you + ${_seats - 1} '
-                '${_seats == 2 ? 'bot' : 'bots'})',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: Royal.cream,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (
-                    var n = PokerTableArgs.minSeats;
-                    n <= PokerTableArgs.maxSeats;
-                    n++
-                  )
-                    ChoiceChip(
-                      key: ValueKey('poker-seats-$n'),
-                      label: Text('$n'),
-                      selected: n == _seats,
-                      onSelected: (_) => setState(() => _seats = n),
-                    ),
-                ],
+              const SizedBox(height: 4),
+              const Text(
+                '6 players: you and 5 bots.',
+                key: ValueKey('poker-bots-players'),
+                style: TextStyle(color: Royal.textSoft),
               ),
               const SizedBox(height: 12),
               const Text(
@@ -80,10 +53,8 @@ class _PokerBotsDialogState extends State<_PokerBotsDialog> {
                 InkWell(
                   key: ValueKey('poker-difficulty-${d.name}'),
                   borderRadius: BorderRadius.circular(8),
-                  onTap: () => Navigator.pop(
-                    context,
-                    PokerTableArgs(difficulty: d, seats: _seats),
-                  ),
+                  onTap: () =>
+                      Navigator.pop(context, PokerTableArgs(difficulty: d)),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
@@ -158,7 +129,7 @@ class PokerHubScreen extends ConsumerWidget {
       ),
       const SizedBox(height: 4),
       Text(
-        'No-limit, sit-and-go, 2 to 6 players. Play chips only.',
+        'No-limit, sit-and-go. You and 5 bots, or 2 to 10 friends online. Play chips only.',
         textAlign: TextAlign.center,
         style: theme.textTheme.bodyMedium?.copyWith(color: Royal.textSoft),
       ),

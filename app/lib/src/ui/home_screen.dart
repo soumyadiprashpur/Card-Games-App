@@ -65,7 +65,7 @@ class HomeScreen extends ConsumerWidget {
         (rejoin != null ? OutlinedButton.icon : FilledButton.icon)(
           key: const ValueKey('continue-29'),
           icon: const Icon(Icons.play_arrow),
-          label: const Text('Continue match'),
+          label: const Text('Continue 29'),
           onPressed: session.busy ? null : () => context.go('/table'),
         ),
         gap,
@@ -82,7 +82,7 @@ class HomeScreen extends ConsumerWidget {
     const tilePoker = GameTile(
       key: ValueKey('game-poker'),
       title: 'Poker',
-      tagline: "Texas Hold'em for 2 to 6 players, with play chips.",
+      tagline: "Texas Hold'em: you and 5 bots, or up to 10 friends. Play chips.",
       motif: _ChipsMotif(),
       location: PokerRoutes.hub,
     );

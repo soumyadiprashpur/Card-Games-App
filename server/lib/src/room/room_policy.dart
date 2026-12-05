@@ -20,6 +20,36 @@ import 'room_model.dart';
 
 enum ActionSource { human, bot, timeout }
 
+/// The game-independent facts a policy needs about the match in play
+/// (29 or poker). See [RoomControl.progress].
+class GameProgress {
+  const GameProgress({
+    required this.version,
+    required this.turn,
+    required this.handNumber,
+    required this.phase,
+    required this.over,
+    required this.canSkip,
+  });
+
+  /// `stateVersion` of the match.
+  final int version;
+
+  /// Seat on turn, or null.
+  final int? turn;
+  final int handNumber;
+
+  /// Phase name (29: `Phase.name`; poker: `PokerPhase.name`), for
+  /// `ServerConfig.turnTimeoutFor`.
+  final String phase;
+
+  /// The match has ended.
+  final bool over;
+
+  /// Skip (29 only) is offered now.
+  final bool canSkip;
+}
+
 /// What one commit changed.
 class CommitInfo {
   const CommitInfo({
@@ -28,12 +58,18 @@ class CommitInfo {
     this.action,
     this.source,
     this.events = const [],
-  });
+    int? actionSeat,
+  }) : _actionSeat = actionSeat;
   final Room prev;
   final Room next;
 
-  /// Set for game actions; null for lobby / control commits.
+  /// Set for 29 game actions; null for lobby / control commits and poker.
   final GameAction? action;
+
+  final int? _actionSeat;
+
+  /// The seat that made the game action (29 or poker), else null.
+  int? get actionSeat => _actionSeat ?? action?.seat;
   final ActionSource? source;
   final List<PublicEvent> events;
 }
@@ -45,6 +81,9 @@ abstract interface class RoomControl {
   Room get room;
   Clock get clock;
   ServerConfig get config;
+
+  /// The match in play, or null unless the room is `playing`.
+  GameProgress? get progress;
 
   /// Whether the human on [seat] has a live connection.
   bool isConnected(int seat);
@@ -86,7 +125,9 @@ abstract interface class RoomControl {
   Future<void> broadcastState();
 
   /// Hands bot-controlled human [seat] back to its human at the next trick
-  /// boundary: at once if the current trick is empty, else `pendingReclaim`
+  /// boundary (poker: the next hand boundary, i.e. at once during the
+  /// pause after a hand, else when the current hand ends): at once if the
+  /// current trick is empty, else `pendingReclaim`
   /// is set and the hand-back happens inside the commit that completes the
   /// trick. No-op unless playing and the seat is a bot-controlled member
   /// that has not left the match.

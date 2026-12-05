@@ -6,8 +6,9 @@
 library;
 
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart' show PokerState;
 
-import '../protocol/client_messages.dart' show BotDifficulty;
+import '../protocol/client_messages.dart' show BotDifficulty, GameKind;
 
 enum RoomStatus { lobby, playing, closed }
 
@@ -28,9 +29,14 @@ class Seat {
     this.leftMatch = false,
     this.timeouts = 0,
     this.pendingReclaim = false,
+    this.wins = 0,
   });
 
   static const Seat empty = Seat();
+
+  /// Poker: matches won in this room by the seat's player (moves with the
+  /// seat on sit / swap). Always 0 in 29 rooms (they count team wins).
+  final int wins;
 
   final SeatKind kind;
 
@@ -78,8 +84,10 @@ class Seat {
     int? timeouts,
     bool? pendingReclaim,
     String? name,
+    int? wins,
   }) =>
       Seat(
+        wins: wins ?? this.wins,
         kind: kind,
         uid: uid,
         name: name ?? this.name,
@@ -105,6 +113,7 @@ class Seat {
         'leftMatch': leftMatch,
         'timeouts': timeouts,
         'pendingReclaim': pendingReclaim,
+        if (wins != 0) 'wins': wins,
       };
 
   factory Seat.fromJson(Map<String, Object?> j) => Seat(
@@ -119,6 +128,7 @@ class Seat {
         leftMatch: j['leftMatch'] as bool? ?? false,
         timeouts: j['timeouts'] as int? ?? 0,
         pendingReclaim: j['pendingReclaim'] as bool? ?? false,
+        wins: j['wins'] as int? ?? 0,
       );
 }
 
@@ -169,6 +179,37 @@ class ActiveMatch {
       );
 }
 
+/// A poker room's current match, or its finished one while in the
+/// post-match lobby.
+class PokerMatch {
+  const PokerMatch({
+    required this.state,
+    required this.matchNo,
+    required this.startedAtMs,
+  });
+
+  /// Full authoritative state (deck, every hole card, the seed) —
+  /// server-only, never serialized to a client.
+  final PokerState state;
+  final int matchNo;
+  final int startedAtMs;
+
+  PokerMatch withState(PokerState s) =>
+      PokerMatch(state: s, matchNo: matchNo, startedAtMs: startedAtMs);
+
+  Map<String, Object?> toJson() => {
+        'state': state.toJson(),
+        'matchNo': matchNo,
+        'startedAtMs': startedAtMs,
+      };
+
+  factory PokerMatch.fromJson(Map<String, Object?> j) => PokerMatch(
+        state: PokerState.fromJson((j['state'] as Map).cast<String, Object?>()),
+        matchNo: j['matchNo'] as int,
+        startedAtMs: j['startedAtMs'] as int,
+      );
+}
+
 class Room {
   const Room({
     required this.roomId,
@@ -186,9 +227,23 @@ class Room {
     required this.createdAtMs,
     required this.updatedAtMs,
     this.closeReason,
+    this.game = GameKind.twentyNine,
+    this.poker,
   });
 
   static const int format = 1;
+
+  /// The game this room plays (fixed at creation).
+  final GameKind game;
+
+  /// Poker rooms: the current match, or the finished one in the post-match
+  /// lobby; null before the first start (and always null for 29).
+  final PokerMatch? poker;
+
+  bool get isPoker => game == GameKind.poker;
+
+  /// Number of seats ([seats] has this many entries): 4 for 29.
+  int get seatCount => seats.length;
 
   final String roomId;
   final String code;
@@ -216,14 +271,14 @@ class Room {
 
   /// Seat of a member [uid] (not counting seats it left), or null.
   int? seatOf(String uid) {
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < seats.length; i++) {
       if (seats[i].isMember && seats[i].uid == uid) return i;
     }
     return null;
   }
 
   int? seatOfPlayer(String playerId) {
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < seats.length; i++) {
       if (seats[i].playerId == playerId) return i;
     }
     return null;
@@ -251,8 +306,12 @@ class Room {
     int? nextPlayerNo,
     int? updatedAtMs,
     String? closeReason,
+    PokerMatch? poker,
+    bool clearPoker = false,
   }) =>
       Room(
+        game: game,
+        poker: clearPoker ? null : poker ?? this.poker,
         roomId: roomId,
         code: code,
         status: status ?? this.status,
@@ -270,8 +329,8 @@ class Room {
         closeReason: closeReason ?? this.closeReason,
       );
 
-  Room withSeat(int i, Seat s) =>
-      copyWith(seats: [for (var k = 0; k < 4; k++) k == i ? s : seats[k]]);
+  Room withSeat(int i, Seat s) => copyWith(
+      seats: [for (var k = 0; k < seats.length; k++) k == i ? s : seats[k]]);
 
   Map<String, Object?> toJson() => {
         'format': format,
@@ -292,6 +351,8 @@ class Room {
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
         'closeReason': closeReason,
+        if (game != GameKind.twentyNine) 'game': game.wire,
+        if (poker != null) 'poker': poker!.toJson(),
       };
 
   factory Room.fromJson(Map<String, Object?> j) {
@@ -319,6 +380,8 @@ class Room {
       createdAtMs: j['createdAtMs'] as int,
       updatedAtMs: j['updatedAtMs'] as int,
       closeReason: j['closeReason'] as String?,
+      game: GameKind.fromWire(j['game'] as String? ?? '29'),
+      poker: j['poker'] == null ? null : PokerMatch.fromJson(obj(j['poker'])),
     );
   }
 }

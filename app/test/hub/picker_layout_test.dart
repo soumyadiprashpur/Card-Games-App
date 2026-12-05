@@ -120,7 +120,7 @@ void main() {
       expect(locationOf(tester), '/');
       expectTilesWhole(tester, 'at $size');
       final rejoin = find.byKey(const ValueKey('rejoin-room'));
-      final cont = find.text('Continue match');
+      final cont = find.text('Continue 29');
       expectWhole(tester, rejoin, 'rejoin at $size');
       expectWhole(tester, cont, 'continue at $size');
       expect(find.text('Rejoin room 482 913'), findsOneWidget);
@@ -149,13 +149,18 @@ void main() {
       }
       await tester.tap(find.byKey(const ValueKey('poker-play-bots')));
       await tester.pumpAndSettle();
-      for (var n = 2; n <= 6; n++) {
-        expectWhole(
-          tester,
-          find.byKey(ValueKey('poker-seats-$n')),
-          'seats $n at $size',
-        );
-      }
+      // Offline poker is always 6 players: no seat picker.
+      expect(find.byKey(const ValueKey('poker-seats-6')), findsNothing);
+      expectWhole(
+        tester,
+        find.byKey(const ValueKey('poker-bots-players')),
+        'players note at $size',
+      );
+      expectWhole(
+        tester,
+        find.byKey(const ValueKey('poker-difficulty-easy')),
+        'easy at $size',
+      );
       // The dialog scrolls on the shortest screens: Easy is in view first.
       await tester.ensureVisible(
         find.byKey(const ValueKey('poker-difficulty-hard')),

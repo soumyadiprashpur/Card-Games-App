@@ -228,7 +228,8 @@ each, and Finn would still take the side pot alone.
 ## 6. Differences from casino rules (v1)
 
 - There are no antes, no straddles and no time bank. Online, a player who runs
-  out of time is played by a bot for that decision.
+  out of time (30 s) checks if possible, otherwise folds; after two timeouts in
+  a row a bot plays the seat until the player taps "I'm back".
 - Everyone still in at showdown shows their cards; you can't muck.
 - The button simply moves to the next player still in the match each hand
   (no "dead button").

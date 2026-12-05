@@ -1,5 +1,5 @@
 name: cardgame_server
-description: Authoritative game server for online private rooms of the card game 29.
+description: Authoritative game server for online private rooms of 29 and Poker.
 version: 0.1.0
 publish_to: none
 
@@ -10,6 +10,8 @@ dependencies:
   crypto: ^3.0.8
   engine_29:
     path: ../packages/engine_29
+  poker_engine:
+    path: ../packages/poker_engine
   sqlite3: ^3.9.2
 
 dev_dependencies:

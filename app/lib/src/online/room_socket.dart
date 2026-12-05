@@ -133,6 +133,7 @@ class RoomSocket {
     this.pingInterval = const Duration(seconds: 10),
     this.maxMissedPongs = 2,
     this.helloTimeout = const Duration(seconds: 10),
+    this.games,
     Random? random,
     int Function()? nowMs,
   }) : _resume = resume ?? (() => const ResumeInfo()),
@@ -147,6 +148,10 @@ class RoomSocket {
   final Duration pingInterval;
   final int maxMissedPongs;
   final Duration helloTimeout;
+
+  /// Sent as `hello.games` when set (the app passes [supportedGames]);
+  /// without it the server treats this client as 29-only.
+  final List<String>? games;
 
   /// Name sent in each `hello` (read at connect time).
   final String Function() displayName;
@@ -382,6 +387,7 @@ class RoomSocket {
       name: displayName(),
       roomId: resume.roomId,
       lastVersion: resume.lastVersion,
+      games: games,
     );
     try {
       ch.sink.add(jsonEncode(hello.toJson()));

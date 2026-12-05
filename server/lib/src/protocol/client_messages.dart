@@ -7,11 +7,30 @@
 library;
 
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart' show PokerConfig, PokerMove;
 
 import 'errors.dart';
 import 'validation.dart';
 
 enum BotDifficulty { easy, hard }
+
+/// The game a room plays. Wire names: `"29"` and `"poker"`.
+enum GameKind {
+  twentyNine('29'),
+  poker('poker');
+
+  const GameKind(this.wire);
+  final String wire;
+
+  static GameKind fromWire(String w) => switch (w) {
+        '29' => twentyNine,
+        'poker' => poker,
+        _ => throw FormatException('Unknown game: $w'),
+      };
+}
+
+/// Seats of a new poker room when `createRoom` gives none.
+const int defaultPokerSeats = 6;
 
 BotDifficulty _difficulty(Fields f, String k) => switch (f.str(k, max: 8)) {
       'easy' => BotDifficulty.easy,
@@ -36,7 +55,11 @@ sealed class ClientMsg {
       };
 
   /// Parses a decoded JSON object. Throws [ProtocolException].
-  static ClientMsg fromJson(Object? json) {
+  /// [maxSeat] is the highest seat index accepted in `sit`, `swap` and
+  /// `joinRoom` (default: 29's 3). The server session passes
+  /// `maxSeatIndex` (poker rooms have up to 10 seats); the room then
+  /// rejects a seat it does not have.
+  static ClientMsg fromJson(Object? json, {int maxSeat = defaultMaxSeat}) {
     if (json is! Map) bad('A message must be a JSON object.');
     final f = Fields(json.cast<String, Object?>());
     final t = f.str('t', min: 1, max: 32);
@@ -50,26 +73,35 @@ sealed class ClientMsg {
           name: f.str('name', max: 64),
           roomId: f.optStr('roomId', pattern: roomIdPattern),
           lastVersion: f.optInt('lastVersion', min: 0, max: maxExpectedVersion),
+          games: _games(f),
         ),
-      'createRoom' => CreateRoom(
-          rid: rid,
-          botDifficulty: _difficulty(f, 'botDifficulty'),
-          seat: f.optSeat('seat'),
-        ),
+      'createRoom' => _createRoom(f, rid),
       'joinRoom' => JoinRoom(
           rid: rid,
           code: f.str('code', pattern: roomCodePattern),
-          seat: f.optSeat('seat'),
+          seat: f.optSeat('seat', max: maxSeat),
         ),
-      'sit' => Sit(rid: rid, seat: f.seat('seat')),
-      'swap' => Swap(rid: rid, a: f.seat('a'), b: f.seat('b')),
+      'sit' => Sit(rid: rid, seat: f.seat('seat', max: maxSeat)),
+      'swap' => Swap(
+          rid: rid, a: f.seat('a', max: maxSeat), b: f.seat('b', max: maxSeat)),
+      'setSeats' => SetSeats(
+          rid: rid,
+          seats: f.integer('seats',
+              min: PokerConfig.minSeats, max: PokerConfig.maxSeats)),
+      'pokerAction' => PokerActionMsg(
+          rid: rid,
+          actionId: f.str('actionId', pattern: actionIdPattern),
+          expectedVersion:
+              f.integer('expectedVersion', min: 0, max: maxExpectedVersion),
+          move: _pokerMove(f.object('move')),
+        ),
       'kick' =>
         Kick(rid: rid, playerId: f.str('playerId', pattern: playerIdPattern)),
       'setBots' =>
         SetBots(rid: rid, botDifficulty: _difficulty(f, 'botDifficulty')),
       'ready' => Ready(rid: rid, ready: f.boolean('ready')),
-      'start' => Start(
-          rid: rid, botForAbsent: f.optBool('botForAbsent') ?? false),
+      'start' =>
+        Start(rid: rid, botForAbsent: f.optBool('botForAbsent') ?? false),
       'action' => ActionMsg(
           rid: rid,
           actionId: f.str('actionId', pattern: actionIdPattern),
@@ -85,6 +117,57 @@ sealed class ClientMsg {
       'ping' => Ping(rid: rid, ts: f.integer('ts')),
       _ => bad('Unknown message type "$t".'),
     };
+  }
+
+  static List<String>? _games(Fields f) {
+    final v = f.j['games'];
+    if (v == null) return null;
+    if (v is! List ||
+        v.length > 8 ||
+        v.any((g) => g is! String || g.length > 16)) {
+      bad('Field "games" must be a list of game names.');
+    }
+    return List.unmodifiable(v.cast<String>());
+  }
+
+  static CreateRoom _createRoom(Fields f, String? rid) {
+    final gameWire = f.optStr('game', max: 16);
+    final GameKind game;
+    try {
+      game =
+          gameWire == null ? GameKind.twentyNine : GameKind.fromWire(gameWire);
+    } on FormatException {
+      bad('Field "game" must be "29" or "poker".');
+    }
+    final seats =
+        f.optInt('seats', min: PokerConfig.minSeats, max: PokerConfig.maxSeats);
+    if (game == GameKind.twentyNine && seats != null && seats != 4) {
+      bad('A 29 room has 4 seats.');
+    }
+    final count = game == GameKind.poker ? seats ?? defaultPokerSeats : 4;
+    final seat = f.optSeat('seat',
+        max: game == GameKind.poker ? count - 1 : defaultMaxSeat);
+    return CreateRoom(
+      rid: rid,
+      botDifficulty: _difficulty(f, 'botDifficulty'),
+      seat: seat,
+      game: game,
+      seats: seats,
+    );
+  }
+
+  static PokerMove _pokerMove(Map<String, Object?> j) {
+    try {
+      final m = PokerMove.fromJson(j);
+      if (m.toJson()['amountTo'] case final int a when a < 0 || a > 1 << 40) {
+        bad('Field "move" has a bad amount.');
+      }
+      return m;
+    } on ProtocolException {
+      rethrow;
+    } on Object {
+      bad('Field "move" is not a valid poker move.');
+    }
   }
 
   static Move _move(Map<String, Object?> j) {
@@ -107,6 +190,7 @@ class Hello extends ClientMsg {
     required this.name,
     this.roomId,
     this.lastVersion,
+    this.games,
   });
   final int protocol;
   final String token;
@@ -114,6 +198,15 @@ class Hello extends ClientMsg {
   final String name;
   final String? roomId;
   final int? lastVersion;
+
+  /// The games this client can play (`"29"`, `"poker"`). Optional; absent
+  /// means `["29"]` (clients from before poker). Joining a poker room
+  /// needs `"poker"` here (else `upgrade_required`).
+  final List<String>? games;
+
+  /// Whether the client declared it can play [g].
+  bool supports(GameKind g) =>
+      g == GameKind.twentyNine || (games?.contains(g.wire) ?? false);
   @override
   String get t => 'hello';
   @override
@@ -124,19 +217,38 @@ class Hello extends ClientMsg {
         'name': name,
         if (roomId != null) 'roomId': roomId,
         if (lastVersion != null) 'lastVersion': lastVersion,
+        if (games != null) 'games': games,
       };
 }
 
 class CreateRoom extends ClientMsg {
-  const CreateRoom({super.rid, required this.botDifficulty, this.seat});
+  const CreateRoom({
+    super.rid,
+    required this.botDifficulty,
+    this.seat,
+    this.game = GameKind.twentyNine,
+    this.seats,
+  });
   final BotDifficulty botDifficulty;
   final int? seat;
+
+  /// Optional on the wire (`"29"` when absent, so older clients get 29).
+  final GameKind game;
+
+  /// Poker only: the number of seats, `PokerConfig.minSeats..maxSeats`
+  /// (default [defaultPokerSeats]). A 29 room always has 4.
+  final int? seats;
+
+  /// The room's seat count.
+  int get seatCount => game == GameKind.poker ? seats ?? defaultPokerSeats : 4;
   @override
   String get t => 'createRoom';
   @override
   Map<String, Object?> body() => {
         'botDifficulty': botDifficulty.name,
         if (seat != null) 'seat': seat,
+        if (game != GameKind.twentyNine) 'game': game.wire,
+        if (seats != null) 'seats': seats,
       };
 }
 
@@ -187,6 +299,17 @@ class SetBots extends ClientMsg {
   Map<String, Object?> body() => {'botDifficulty': botDifficulty.name};
 }
 
+/// Poker lobby, host only: change the number of seats
+/// (`PokerConfig.minSeats..maxSeats`). See README "setSeats".
+class SetSeats extends ClientMsg {
+  const SetSeats({super.rid, required this.seats});
+  final int seats;
+  @override
+  String get t => 'setSeats';
+  @override
+  Map<String, Object?> body() => {'seats': seats};
+}
+
 class Ready extends ClientMsg {
   const Ready({super.rid, required this.ready});
   final bool ready;
@@ -224,6 +347,27 @@ class ActionMsg extends ClientMsg {
   final Move move;
   @override
   String get t => 'action';
+  @override
+  Map<String, Object?> body() => {
+        'actionId': actionId,
+        'expectedVersion': expectedVersion,
+        'move': move.toJson(),
+      };
+}
+
+/// A poker move (poker rooms only). Like [ActionMsg], no seat field.
+class PokerActionMsg extends ClientMsg {
+  const PokerActionMsg({
+    super.rid,
+    required this.actionId,
+    required this.expectedVersion,
+    required this.move,
+  });
+  final String actionId;
+  final int expectedVersion;
+  final PokerMove move;
+  @override
+  String get t => 'pokerAction';
   @override
   Map<String, Object?> body() => {
         'actionId': actionId,

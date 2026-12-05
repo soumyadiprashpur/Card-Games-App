@@ -26,6 +26,7 @@ class ServerConfig {
     this.trickHold = const Duration(milliseconds: 1200),
     this.revealPause = const Duration(milliseconds: 1200),
     this.handPause = const Duration(seconds: 15),
+    this.pokerHandPause = const Duration(seconds: 6),
     this.roomIdleClose = const Duration(minutes: 15),
     this.postMatchIdleClose = const Duration(minutes: 15),
     this.roomMaxAge = const Duration(hours: 12),
@@ -84,6 +85,10 @@ class ServerConfig {
 
   /// Maximum hand-end pause (ends early when every connected human acks).
   final Duration handPause;
+
+  /// Poker: the pause after each hand (results on screen); ends early when
+  /// every connected human sends `handAck`.
+  final Duration pokerHandPause;
 
   /// Close when no seated human is connected for this long. S3.
   final Duration roomIdleClose;
@@ -146,6 +151,7 @@ class ServerConfig {
   /// overrides (`TURN_TIMEOUT_MS`, `TRUMP_TURN_TIMEOUT_MS`,
   /// `DISCONNECT_GRACE_MS`, `BOT_DELAY_MS`, `BOT_JITTER_MS`,
   /// `TRICK_HOLD_MS`, `REVEAL_PAUSE_MS`, `HAND_PAUSE_MS`,
+  /// `POKER_HAND_PAUSE_MS`,
   /// `ROOM_IDLE_CLOSE_MS`), plus `MAX_OPEN_ROOMS`.
   factory ServerConfig.fromEnv(Map<String, String> env) {
     const d = ServerConfig();
@@ -182,6 +188,7 @@ class ServerConfig {
       trickHold: ms('TRICK_HOLD_MS', d.trickHold),
       revealPause: ms('REVEAL_PAUSE_MS', d.revealPause),
       handPause: ms('HAND_PAUSE_MS', d.handPause),
+      pokerHandPause: ms('POKER_HAND_PAUSE_MS', d.pokerHandPause),
       roomIdleClose: ms('ROOM_IDLE_CLOSE_MS', d.roomIdleClose),
       maxOpenRooms: intOr('MAX_OPEN_ROOMS', d.maxOpenRooms),
     );
@@ -194,5 +201,6 @@ class ServerConfig {
     trickHold: Duration(milliseconds: 5),
     revealPause: Duration(milliseconds: 5),
     handPause: Duration(milliseconds: 100),
+    pokerHandPause: Duration(milliseconds: 100),
   );
 }

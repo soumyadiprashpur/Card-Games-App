@@ -4,7 +4,10 @@
 /// built from (the actor fans out synchronously right after each commit).
 library;
 
+import 'dart:convert';
+
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart';
 
 import '../protocol/events.dart';
 import '../protocol/server_messages.dart';
@@ -21,6 +24,11 @@ class PrivacyAuditor {
   int hiddenSeventhChecks = 0;
   int hiddenTrumpChecks = 0;
 
+  /// Poker: `pokerState` messages checked, and checks made while another
+  /// seat held hole cards the recipient must not see.
+  int pokerStatesChecked = 0;
+  int hiddenHoleCardChecks = 0;
+
   static const _forbiddenKeys = {
     'hands',
     'deck',
@@ -31,7 +39,18 @@ class PrivacyAuditor {
     'bannedUids',
     'dedupe',
     'nextEntrant',
+    'holeCards',
   };
+
+  static final RegExp _pokerCard = RegExp(r'^[2-9TJQKA][SHDC]$');
+
+  static Set<String> _pokerCardsIn(Object? v) {
+    final out = <String>{};
+    _walk(v, (_, x) {
+      if (x is String && _pokerCard.hasMatch(x)) out.add(x);
+    });
+    return out;
+  }
 
   void _fail(String m) {
     if (violations.length < 50) violations.add(m);
@@ -87,13 +106,90 @@ class PrivacyAuditor {
         _fail('${msg.t} to $recipientUid contains another player\'s uid');
       }
     });
-    if (msg is StateMsg) {
+    if (actor is PokerRoomActor) {
+      if (msg is StateMsg) {
+        _fail('29 state sent to $recipientUid in a poker room');
+      } else if (msg is PokerStateMsg) {
+        _checkPokerState(actor, room, recipientUid, msg, wire);
+      } else if (msg is! Welcome) {
+        final cards = {..._cardsIn(wire), ..._pokerCardsIn(wire)};
+        if (cards.isNotEmpty) {
+          _fail('${msg.t} to $recipientUid has cards $cards');
+        }
+      }
+      return;
+    }
+    if (msg is PokerStateMsg) {
+      _fail('pokerState sent to $recipientUid in a 29 room');
+    } else if (msg is StateMsg) {
       _checkState(actor, room, recipientUid, msg, wire);
     } else if (msg is! Welcome) {
       final cards = _cardsIn(wire);
       if (cards.isNotEmpty) _fail('${msg.t} to $recipientUid has cards $cards');
     }
   }
+
+  /// A `pokerState`: exactly the recipient's own `PokerSeatView`; no card
+  /// but its own hole cards, the board and cards shown in hand results;
+  /// legal actions only on its own turn while human-controlled.
+  void _checkPokerState(PokerRoomActor actor, Room room, String uid,
+      PokerStateMsg msg, Map<String, Object?> wire) {
+    pokerStatesChecked++;
+    statesChecked++;
+    final seat = room.seatOf(uid);
+    final s = room.poker?.state;
+    if (seat == null || s == null) {
+      _fail('pokerState sent to $uid who has no seat/match');
+      return;
+    }
+    final view = (wire['view'] as Map).cast<String, Object?>();
+    if (view['seat'] != seat) {
+      _fail('pokerState to seat $seat has view of ${view['seat']}');
+    }
+    if (msg.stateVersion != s.stateVersion) {
+      _fail('pokerState version ${msg.stateVersion} != ${s.stateVersion}');
+    }
+    final expected = PokerEngine.viewFor(s, seat).toJson();
+    if (!_deepEq(jsonRoundTrip(view), jsonRoundTrip(expected))) {
+      _fail('poker view for seat $seat differs from viewFor');
+    }
+    final results = [
+      if (s.lastHandResult != null) s.lastHandResult!,
+      ...s.recentHandResults,
+    ];
+    final allowed = <String>{
+      for (final c in s.holeCards[seat]) c.code,
+      for (final c in s.board) c.code,
+      for (final r in results) ...[
+        for (final c in r.board) c.code,
+        for (final h in r.shown)
+          for (final c in h.cards) c.code,
+      ],
+    };
+    final leaked = _pokerCardsIn(wire).difference(allowed);
+    if (leaked.isNotEmpty) _fail('pokerState to seat $seat leaks $leaked');
+    for (var o = 0; o < s.config.seats; o++) {
+      if (o == seat || s.holeCards[o].isEmpty) continue;
+      if (s.holeCards[o].any((c) => !allowed.contains(c.code))) {
+        hiddenHoleCardChecks++;
+      }
+    }
+    final mine = room.seats[seat];
+    final legalWire = (wire['legal'] as Map).cast<String, Object?>();
+    final mayAct = room.status == RoomStatus.playing &&
+        mine.control == SeatControl.human &&
+        s.turn == seat;
+    final legalExpected = mayAct
+        ? PokerEngine.legalActions(s, seat).toJson()
+        : PokerLegalActions.none.toJson();
+    if (!_deepEq(jsonRoundTrip(legalWire), jsonRoundTrip(legalExpected))) {
+      _fail('poker legal for seat $seat is wrong (mayAct: $mayAct)');
+    }
+  }
+
+  static Object? jsonRoundTrip(Object? v) => _decode(_encode(v));
+  static String _encode(Object? v) => const JsonEncoder().convert(v);
+  static Object? _decode(String s) => const JsonDecoder().convert(s);
 
   /// Checks a message sent when the recipient is in no room (welcome,
   /// left, roomClosed, errors outside a room): it must carry no cards and

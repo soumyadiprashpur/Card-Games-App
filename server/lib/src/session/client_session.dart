@@ -45,6 +45,7 @@ class ClientSession {
 
   AuthedUser? _user;
   String? _name;
+  Hello? _helloMsg;
   Future<void> _tail = Future<void>.value();
 
   /// The authenticated user, once `hello` succeeded.
@@ -56,7 +57,9 @@ class ClientSession {
     final ClientMsg msg;
     try {
       msg = decodeClientFrame(text,
-          maxBytes: config.maxFrameBytes, maxDepth: config.maxJsonDepth);
+          maxBytes: config.maxFrameBytes,
+          maxDepth: config.maxJsonDepth,
+          maxSeat: maxSeatIndex);
     } on ProtocolException catch (e) {
       outbox.send(errorForBadFrame(e, text));
       if (_user == null) outbox.close(CloseCodes.helloRequired, 'bad hello');
@@ -136,10 +139,25 @@ class ClientSession {
       case CreateRoom():
         await registry.createRoom(user.uid, _name!, msg, outbox);
       case JoinRoom():
-        await registry.joinRoom(user.uid, _name!, msg, outbox);
+        await registry.joinRoom(user.uid, _name!, msg, outbox,
+            canPlay: (g) => _helloMsg?.supports(g) ?? g == GameKind.twentyNine);
       default:
         final roomId = await registry.roomIdForUid(user.uid);
         final actor = roomId == null ? null : await registry.actorFor(roomId);
+        // Seats above 3 parse (poker rooms have up to 10), but are only
+        // valid in a room that has them: elsewhere they stay `bad_request`
+        // exactly as in protocol v1.
+        final seatMax = switch (msg) {
+          Sit(:final seat) => seat,
+          Swap(:final a, :final b) => a > b ? a : b,
+          _ => null,
+        };
+        if (seatMax != null &&
+            seatMax > defaultMaxSeat &&
+            (actor == null || seatMax >= actor.room.seatCount)) {
+          throw const ProtocolException(
+              ErrorCode.badRequest, 'Field "seat" is out of range.');
+        }
         if (actor == null) {
           throw const ProtocolException(
               ErrorCode.notInRoom, 'You are not in a room.');
@@ -167,6 +185,7 @@ class ClientSession {
       return;
     }
     _user = user;
+    _helloMsg = msg;
     _name = sanitizeName(msg.name,
             min: config.nameMinLength, max: config.nameMaxLength) ??
         fallbackName(user.uid);

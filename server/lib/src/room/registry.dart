@@ -69,18 +69,31 @@ class RoomRegistry implements RoomListener {
   }
 
   RoomActor _newActor(Room room, int revision) {
-    final a = RoomActor(
-      room: room,
-      revision: revision,
-      store: store,
-      bots: bots,
-      clock: clock,
-      config: config,
-      ids: ids,
-      policy: policyFactory(),
-      listener: this,
-      log: _log,
-    );
+    final a = room.isPoker
+        ? PokerRoomActor(
+            room: room,
+            revision: revision,
+            store: store,
+            bots: bots,
+            clock: clock,
+            config: config,
+            ids: ids,
+            policy: policyFactory(),
+            listener: this,
+            log: _log,
+          )
+        : RoomActor(
+            room: room,
+            revision: revision,
+            store: store,
+            bots: bots,
+            clock: clock,
+            config: config,
+            ids: ids,
+            policy: policyFactory(),
+            listener: this,
+            log: _log,
+          );
     _byId[room.roomId] = a;
     _codes[room.code] = room.roomId;
     for (final uid in room.memberUids) {
@@ -115,6 +128,7 @@ class RoomRegistry implements RoomListener {
   }
 
   /// `createRoom`: the host sits at `msg.seat` (default 0). Replies `room`.
+  /// `msg.game` picks 29 (4 seats) or poker (`msg.seatCount` seats).
   Future<RoomActor> createRoom(
           String uid, String name, CreateRoom msg, Outbox out) =>
       _serial(() async {
@@ -146,14 +160,17 @@ class RoomRegistry implements RoomListener {
                 ErrorCode.serverFull, 'No free room code.');
           }
           final seat = msg.seat ?? 0;
+          final count = msg.seatCount;
           final room = Room(
             roomId: ids.roomId(),
             code: code,
             status: RoomStatus.lobby,
             hostUid: uid,
             botDifficulty: msg.botDifficulty,
+            game: msg.game,
+            dedupe: [for (var i = 0; i < count; i++) const <DedupeEntry>[]],
             seats: List.unmodifiable([
-              for (var i = 0; i < 4; i++)
+              for (var i = 0; i < count; i++)
                 i == seat
                     ? Seat(
                         kind: SeatKind.human,
@@ -196,7 +213,10 @@ class RoomRegistry implements RoomListener {
       });
 
   /// `joinRoom` by code (also a resume if the uid is already seated there).
-  Future<void> joinRoom(String uid, String name, JoinRoom msg, Outbox out) =>
+  /// [canPlay] says which games the client declared in `hello.games`; a
+  /// room of another game answers `upgrade_required`.
+  Future<void> joinRoom(String uid, String name, JoinRoom msg, Outbox out,
+          {bool Function(GameKind)? canPlay}) =>
       _serial(() async {
         final roomId =
             _codes[msg.code] ?? await store.findOpenRoomByCode(msg.code);
@@ -212,6 +232,12 @@ class RoomRegistry implements RoomListener {
           throw ProtocolException(
               ErrorCode.alreadyInRoom, 'You are already in a room.',
               roomId: existing);
+        }
+        if (canPlay != null &&
+            !canPlay(actor.room.game) &&
+            actor.room.seatOf(uid) == null) {
+          throw const ProtocolException(ErrorCode.upgradeRequired,
+              'Update the app to play in this room.');
         }
         await actor.join(uid, name, msg, out);
       });

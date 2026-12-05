@@ -11,9 +11,34 @@
 library;
 
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart'
+    show PokerConfig, PokerLegalActions, PokerMove, PokerSeatView;
 
 /// Protocol version sent in `hello`.
 const int protocolVersion = 1;
+
+/// The game a room plays. [wire] is the protocol name.
+enum OnlineGame {
+  twentyNine('29'),
+  poker('poker');
+
+  const OnlineGame(this.wire);
+  final String wire;
+
+  /// Unknown or absent → 29 (older servers only had 29).
+  static OnlineGame fromWire(Object? v) =>
+      v == 'poker' ? OnlineGame.poker : OnlineGame.twentyNine;
+}
+
+/// The games this app can play, sent as `hello.games` by the app's socket.
+const List<String> supportedGames = ['29', 'poker'];
+
+/// Seat count range of a poker room (`createRoom{seats}`, `setSeats`).
+const int minPokerSeats = PokerConfig.minSeats;
+const int maxPokerSeats = PokerConfig.maxSeats;
+
+/// Seats of a new poker room when none are given (the server's default).
+const int defaultPokerSeats = 6;
 
 /// Difficulty of the bots that fill empty seats (per room).
 enum BotDifficulty {
@@ -97,11 +122,21 @@ sealed class ClientMessage {
         name: j['name'] as String,
         roomId: j['roomId'] as String?,
         lastVersion: optInt('lastVersion'),
+        games: (j['games'] as List?)?.cast<String>(),
       ),
       'createRoom' => CreateRoomMsg(
         rid: rid,
         botDifficulty: BotDifficulty.fromWire(j['botDifficulty']),
         seat: optInt('seat'),
+        game: OnlineGame.fromWire(j['game']),
+        seats: optInt('seats'),
+      ),
+      'setSeats' => SetSeatsMsg(rid: rid, seats: j['seats'] as int),
+      'pokerAction' => PokerActionMsg(
+        rid: rid,
+        actionId: j['actionId'] as String,
+        expectedVersion: j['expectedVersion'] as int,
+        move: PokerMove.fromJson((j['move'] as Map).cast<String, Object?>()),
       ),
       'joinRoom' => JoinRoomMsg(
         rid: rid,
@@ -142,6 +177,7 @@ class HelloMsg extends ClientMessage {
     required this.name,
     this.roomId,
     this.lastVersion,
+    this.games,
   });
   final int protocol;
   final String token;
@@ -151,6 +187,10 @@ class HelloMsg extends ClientMessage {
   /// Resume this room (the unguessable id, not the code).
   final String? roomId;
   final int? lastVersion;
+
+  /// Games this client can play ([supportedGames]). Absent = only 29; the
+  /// server refuses to seat such a client in a poker room.
+  final List<String>? games;
   @override
   String get t => 'hello';
   @override
@@ -162,6 +202,7 @@ class HelloMsg extends ClientMessage {
     name: name,
     roomId: roomId,
     lastVersion: lastVersion,
+    games: games,
   );
   @override
   Map<String, Object?> body() => {
@@ -171,22 +212,84 @@ class HelloMsg extends ClientMessage {
     'name': name,
     if (roomId != null) 'roomId': roomId,
     if (lastVersion != null) 'lastVersion': lastVersion,
+    if (games != null) 'games': games,
   };
 }
 
 class CreateRoomMsg extends ClientMessage {
-  const CreateRoomMsg({super.rid, required this.botDifficulty, this.seat});
+  const CreateRoomMsg({
+    super.rid,
+    required this.botDifficulty,
+    this.seat,
+    this.game = OnlineGame.twentyNine,
+    this.seats,
+  });
   final BotDifficulty botDifficulty;
   final int? seat;
+
+  /// Sent only for poker (absent = 29, as older clients send it).
+  final OnlineGame game;
+
+  /// Poker only: number of seats, [minPokerSeats]..[maxPokerSeats].
+  final int? seats;
   @override
   String get t => 'createRoom';
   @override
-  CreateRoomMsg withRid(String rid) =>
-      CreateRoomMsg(rid: rid, botDifficulty: botDifficulty, seat: seat);
+  CreateRoomMsg withRid(String rid) => CreateRoomMsg(
+    rid: rid,
+    botDifficulty: botDifficulty,
+    seat: seat,
+    game: game,
+    seats: seats,
+  );
   @override
   Map<String, Object?> body() => {
     'botDifficulty': botDifficulty.name,
     if (seat != null) 'seat': seat,
+    if (game != OnlineGame.twentyNine) 'game': game.wire,
+    if (seats != null) 'seats': seats,
+  };
+}
+
+/// Poker lobby, host only: change the number of seats. Shrinking moves
+/// players in removed seats to free seats (bots there are dropped); with
+/// more players than seats the server answers `room_full`.
+class SetSeatsMsg extends ClientMessage {
+  const SetSeatsMsg({super.rid, required this.seats});
+  final int seats;
+  @override
+  String get t => 'setSeats';
+  @override
+  SetSeatsMsg withRid(String rid) => SetSeatsMsg(rid: rid, seats: seats);
+  @override
+  Map<String, Object?> body() => {'seats': seats};
+}
+
+/// A poker move (poker rooms only). Amounts are street totals.
+class PokerActionMsg extends ClientMessage {
+  const PokerActionMsg({
+    super.rid,
+    required this.actionId,
+    required this.expectedVersion,
+    required this.move,
+  });
+  final String actionId;
+  final int expectedVersion;
+  final PokerMove move;
+  @override
+  String get t => 'pokerAction';
+  @override
+  PokerActionMsg withRid(String rid) => PokerActionMsg(
+    rid: rid,
+    actionId: actionId,
+    expectedVersion: expectedVersion,
+    move: move,
+  );
+  @override
+  Map<String, Object?> body() => {
+    'actionId': actionId,
+    'expectedVersion': expectedVersion,
+    'move': move.toJson(),
   };
 }
 
@@ -420,6 +523,7 @@ sealed class ServerMessage {
         seats: [for (final s in _objs(j['seats'])) SeatStatus.fromJson(s)],
         events: [for (final e in _objs(j['events'])) RoomEvent.fromJson(e)],
       ),
+      'pokerState' => PokerStateMsg.fromJson(j),
       'actionResult' => ActionResultMsg(
         re: re,
         actionId: j['actionId'] as String,
@@ -506,9 +610,13 @@ class RoomSeat {
     required this.botControlled,
     required this.away,
     required this.leftMatch,
+    this.wins,
   });
   final int seat;
   final SeatKind kind;
+
+  /// Poker rooms: matches this player has won in the room (null for 29).
+  final int? wins;
 
   /// Room-scoped player id (used by `kick`).
   final String? playerId;
@@ -536,9 +644,11 @@ class RoomSeat {
     'control': botControlled ? 'bot' : 'human',
     'away': away,
     'leftMatch': leftMatch,
+    if (wins != null) 'wins': wins,
   };
 
   factory RoomSeat.fromJson(Map<String, Object?> j) => RoomSeat(
+    wins: j['wins'] as int?,
     seat: j['seat'] as int,
     kind: switch (j['kind']) {
       'human' => SeatKind.human,
@@ -573,8 +683,18 @@ class RoomSnapshot {
     required this.matchNo,
     this.expiresAt,
     this.idleClosesAt,
+    this.game = OnlineGame.twentyNine,
+    this.seatCount = 4,
   });
   final String roomId;
+
+  /// 29 or poker (`room.game`; 29 from older servers).
+  final OnlineGame game;
+
+  /// Number of seats ([seats] has this many): 4 for 29, 2–10 for poker.
+  final int seatCount;
+
+  bool get isPoker => game == OnlineGame.poker;
 
   /// 6-digit join code.
   final String code;
@@ -584,7 +704,7 @@ class RoomSnapshot {
   final String? youPlayerId;
   final int? youSeat;
 
-  /// Always 4 seats, index = seat.
+  /// [seatCount] seats (4 for 29), index = seat.
   final List<RoomSeat> seats;
   final List<int> teamWins;
   final int matchNo;
@@ -626,6 +746,8 @@ class RoomSnapshot {
   Map<String, Object?> toJson() => {
     'roomId': roomId,
     'code': code,
+    'game': game.wire,
+    'seatCount': seatCount,
     'status': status.name,
     'hostPlayerId': hostPlayerId,
     'botDifficulty': botDifficulty.name,
@@ -658,6 +780,8 @@ class RoomSnapshot {
       matchNo: j['matchNo'] as int? ?? 0,
       expiresAt: j['expiresAt'] as int?,
       idleClosesAt: j['idleClosesAt'] as int?,
+      game: OnlineGame.fromWire(j['game']),
+      seatCount: j['seatCount'] as int? ?? 4,
     );
   }
 }
@@ -696,6 +820,81 @@ class SeatStatus {
     botControlled: j['control'] == 'bot',
     connected: j['connected'] as bool? ?? false,
     away: j['away'] as bool? ?? false,
+  );
+}
+
+/// The poker counterpart of [StateMsg] (`pokerState`, poker rooms only):
+/// this seat's own [PokerSeatView] (own hole cards; others only once shown
+/// at a showdown, inside the hand results) and what it may do now.
+class PokerStateMsg extends ServerMessage {
+  const PokerStateMsg({
+    super.re,
+    required this.roomId,
+    required this.stateVersion,
+    required this.view,
+    required this.legal,
+    this.turnSeat,
+    this.turnDeadline,
+    this.turnLimitMs,
+    this.pauseUntil,
+    this.handAck,
+    required this.serverNow,
+    required this.seats,
+  });
+  final String roomId;
+  final int stateVersion;
+  final PokerSeatView view;
+
+  /// What this seat may do now; [PokerLegalActions.none] unless it is its
+  /// turn and it is human-controlled. Use this, not `view.legal`.
+  final PokerLegalActions legal;
+  final int? turnSeat;
+
+  /// Server epoch ms when the human on turn is checked/folded for.
+  final int? turnDeadline;
+  final int? turnLimitMs;
+
+  /// The pause after a hand ends at this server epoch ms (or earlier, when
+  /// every connected human acks).
+  final int? pauseUntil;
+  final HandAckStatus? handAck;
+  final int serverNow;
+  final List<SeatStatus> seats;
+
+  @override
+  String get t => 'pokerState';
+  @override
+  Map<String, Object?> body() => {
+    'roomId': roomId,
+    'stateVersion': stateVersion,
+    'view': view.toJson(),
+    'legal': legal.toJson(),
+    'turnSeat': turnSeat,
+    'turnDeadline': turnDeadline,
+    if (turnLimitMs != null) 'turnLimitMs': turnLimitMs,
+    'pauseUntil': pauseUntil,
+    if (handAck != null) 'handAck': handAck!.toJson(),
+    'serverNow': serverNow,
+    'seats': [for (final s in seats) s.toJson()],
+  };
+
+  factory PokerStateMsg.fromJson(Map<String, Object?> j) => PokerStateMsg(
+    re: j['re'] as String?,
+    roomId: j['roomId'] as String,
+    stateVersion: j['stateVersion'] as int,
+    view: PokerSeatView.fromJson((j['view'] as Map).cast<String, Object?>()),
+    legal: PokerLegalActions.fromJson(
+      (j['legal'] as Map).cast<String, Object?>(),
+    ),
+    turnSeat: j['turnSeat'] as int?,
+    turnDeadline: j['turnDeadline'] as int?,
+    turnLimitMs: j['turnLimitMs'] as int?,
+    pauseUntil: j['pauseUntil'] as int?,
+    handAck: j['handAck'] is Map
+        ? HandAckStatus.fromJson((j['handAck'] as Map).cast<String, Object?>())
+        : null,
+    serverNow: j['serverNow'] as int,
+    seats: [for (final s in _objs(j['seats'])) SeatStatus.fromJson(s)],
   );
 }
 

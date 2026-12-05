@@ -17,6 +17,7 @@ import '../protocol/client_messages.dart';
 import '../protocol/codec.dart';
 import '../protocol/errors.dart';
 import '../protocol/server_messages.dart';
+import '../protocol/validation.dart';
 import '../room/registry.dart';
 import '../session/client_session.dart';
 import 'rate_limit.dart';
@@ -335,7 +336,9 @@ class ConnectionHandler {
     final ClientMsg msg;
     try {
       msg = decodeClientFrame(text,
-          maxBytes: _cfg.maxFrameBytes, maxDepth: _cfg.maxJsonDepth);
+          maxBytes: _cfg.maxFrameBytes,
+          maxDepth: _cfg.maxJsonDepth,
+          maxSeat: maxSeatIndex);
     } on ProtocolException {
       _log.info('bad_frame', {'conn': conn.id, 'authed': _authed});
       // The session sends the error (and closes 4000 before hello).
@@ -359,7 +362,7 @@ class ConnectionHandler {
     final s = endpoint.shared;
     final uid = session.user?.uid;
     switch (msg) {
-      case ActionMsg():
+      case ActionMsg() || PokerActionMsg():
         return _actions.take();
       case CreateRoom() when uid != null:
         return s.creates.hit(uid);

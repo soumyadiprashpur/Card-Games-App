@@ -15,7 +15,7 @@ import 'validation.dart';
 /// invalid message. (S2 additionally closes the socket with 1009 for an
 /// oversize frame before calling this.)
 ClientMsg decodeClientFrame(String text,
-    {int maxBytes = 8 * 1024, int maxDepth = 8}) {
+    {int maxBytes = 8 * 1024, int maxDepth = 8, int maxSeat = defaultMaxSeat}) {
   if (text.length > maxBytes || utf8.encode(text).length > maxBytes) {
     bad('Frame too large.');
   }
@@ -26,7 +26,7 @@ ClientMsg decodeClientFrame(String text,
     bad('Malformed JSON.');
   }
   if (jsonDepth(json) > maxDepth) bad('JSON nested too deeply.');
-  return ClientMsg.fromJson(json);
+  return ClientMsg.fromJson(json, maxSeat: maxSeat);
 }
 
 String encodeServerMsg(ServerMsg msg) => jsonEncode(msg.toJson());

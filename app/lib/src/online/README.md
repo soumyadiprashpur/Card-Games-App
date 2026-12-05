@@ -157,9 +157,110 @@ freezes.**
 | `clearError()` | `clearError(); clearNotice()` |
 | `leave()` | `leave()` (or `rematch()` after the match) |
 
+## Poker rooms (game-aware controller)
+
+The same `onlineRoomProvider` runs poker rooms; nothing changes for 29.
+Protocol: `docs/friends/server.md` §13 (server side: `server/README.md`
+"Poker rooms").
+
+### Protocol models (`protocol.dart`)
+
+- `OnlineGame` (`twentyNine` = `"29"`, `poker`), `supportedGames`
+  (`["29","poker"]`, sent as `hello.games` by the app's socket; the
+  provider passes it to `RoomSocket(games:)`), `minPokerSeats` /
+  `maxPokerSeats` (2 / 10, from `PokerConfig`), `defaultPokerSeats` (6).
+- `CreateRoomMsg(game:, seats:)`, `SetSeatsMsg(seats)`,
+  `PokerActionMsg(actionId, expectedVersion, move: PokerMove)`,
+  `HelloMsg(games:)`.
+- `RoomSnapshot.game` / `isPoker` / `seatCount` (`seats` has that many
+  entries), `RoomSeat.wins` (poker: matches won in the room).
+- `PokerStateMsg`: `view` (`PokerSeatView`, own hole cards only), `legal`
+  (`PokerLegalActions`, empty unless it is my human-controlled turn),
+  `turnSeat`, `turnDeadline`, `turnLimitMs`, `pauseUntil`, `handAck`,
+  `serverNow`, `seats` (`SeatStatus`).
+
+### State (`OnlineRoomState`) — poker parts
+
+| Getter | Meaning |
+|---|---|
+| `isPoker` | The room plays poker (`room.game`). |
+| `poker` (`OnlinePokerMatch?`) | Latest snapshot: `view`, `legal` (raw), `stateVersion`, `matchNo`, `turnSeat`, `turnDeadline`, `turnLimitMs`, `pauseUntil`, `handAck`, `serverNow`, `seats`, `matchOver`. Kept after the match ends; cleared on leaving. |
+| `pokerLegal` | **Use this** for the action bar: `PokerLegalActions.none` while `pokerInputLocked`. |
+| `pokerInputLocked` | Offline, a move pending, my seat bot-controlled, a result still showing, or not my turn. |
+| `pokerResults` | Finished hands not yet dismissed, oldest first (several after back-to-back all-ins; the final hand too). Each hand is queued once, also after a resync during the pause, unless I already acked it. |
+| `currentPokerResult` | `pokerResults.first`, or null. |
+| `pokerResultHoleCards` | My two cards in that hand (shown at showdown, or remembered from earlier views; empty if unknown). |
+| `pokerMatchOver` | Match over and its last result dismissed. |
+| `names`, `connected` | Now one entry per seat (`room.seatCount`). |
+| `turnDeadlineLocal`, `turnLimit`, `handAck`, `awaitingRematchVote` | Also read the poker snapshot in a poker room. |
+| `pending.pokerMove` | The poker move waiting for its answer (`pending.move` is the 29 move; exactly one is set). |
+
+Everything else (`room`, `mySeat`, `isHost`, `connection`, `serverUnreachable`,
+`reconnectAttempt`, `busy`, `error`, `notice`, `exit`, `hostChange`,
+`mySeatBotControlled`, `botForPlayer(seat)`, `myReady`, `rematchVotes`,
+`roomClosesAtLocal`) works the same in both games.
+
+### Commands — poker parts
+
+- `createPokerRoom(BotDifficulty, {seats, seat})` — `seats` 2..10
+  (default 6). (`createRoom` stays the 29 create.)
+- `setSeats(n)` — host, lobby: change the seat count. Players in removed
+  seats move down to free seats (bots there are dropped); "This room is
+  full." when there are more players than seats.
+- `setBots(d)` — Easy / Hard poker bots for the empty seats at start.
+- `playPoker(PokerMove)` — same pending / resend-with-the-same-actionId /
+  dedupe / stale handling as `play`; refused while a result is showing.
+- `continuePokerResult()` — dismisses `currentPokerResult` and sends
+  `handAck` for that hand (the server's ~6 s pause ends early once every
+  connected human has).
+- `sit`, `swap`, `kick`, `setReady`, `start({botForAbsent})`, `rematch()`,
+  `reclaimSeat()` (the seat comes back at the next hand), `leave()`,
+  `retry()` — unchanged. `ackHand()` / `skipVote()` are 29 only.
+
+### Mapping for `OnlinePokerTableSource` (to `app/lib/src/poker/` `PokerTableModel` / `PokerCommands`)
+
+| `PokerTableModel` | From `OnlineRoomState` `s` |
+|---|---|
+| (no table yet) | `PokerTableModel.none(loading: s.resuming \|\| !s.online, error: s.error)` while `s.poker == null` |
+| `view` | `s.poker!.view` (`view.seat` = `s.mySeat`) |
+| `names` | `s.names` with `'You'` for `s.mySeat`, `'Bot'` for bots, `'Seat n'` for null; optionally `"Bot · for <name>"` from `s.botForPlayer(i)` |
+| `legal` | `s.pokerLegal` (already none while a result shows, a move is pending, offline, or bot-controlled) |
+| `pendingResults` | `s.pokerResults` |
+| `resultHoleCards` | `s.pokerResultHoleCards` |
+| `busy` | `s.busy` |
+| `error` | `s.error ?? s.notice` |
+| `subtitle` | `'Room ${s.room!.code}'` |
+| `watching` | `true` once my seat is busted (online a busted player stays as a spectator), or a local flag set by `watch()` |
+| `canPlayAgain` | `true` (guests vote, the host starts) |
+
+| `PokerCommands` | Controller |
+|---|---|
+| `act(move)` | `playPoker(move)` |
+| `continueAfterResult()` | `continuePokerResult()` |
+| `retry()` | `retry(); clearError(); clearNotice()` |
+| `watch()` | local flag only (no server call) |
+| `newMatch()` | `rematch()` (the rematch vote); the host then `start()`s from the lobby |
+| `leave(context, home:)` | `leave()`, then navigate |
+
+Online-only extras the table can show (not in `PokerTableModel` yet): the
+turn ring (`s.turnDeadlineLocal`, `s.turnLimit`, `s.poker!.turnSeat`),
+per-seat connection dots (`s.connected`, `s.seatsConnectionKnown`), the
+"I'm back" banner (`s.mySeatBotControlled` → `reclaimSeat()`), "Ready 2/4"
+during the hand pause (`s.handAck`), reconnect status (`s.connection`,
+`s.serverUnreachable`, `s.reconnectAttempt`), the host-change banner
+(`s.hostChange`), wins per seat (`s.room!.seats[i].wins`), and the room
+closing time (`s.roomClosesAtLocal`). The lobby uses `s.room!.seatCount`,
+`setSeats` and `setBots`; `s.room!.isPoker` picks the poker lobby/table.
+
+Tests: `test/online/poker_protocol_compat_test.dart` (every poker message
+through the server's codecs) and `test/online/online_poker_test.dart`
+(controller against the in-process server: create with a seat count,
+`setSeats`, join, full match with results, rematch votes, reconnect
+mid-hand, a 29-only client refused).
+
 ## RoomSocket
 
-- **Hello:** every (re)connect sends `hello{protocol:1, token, appVersion, name, roomId?, lastVersion?}`. The token comes from `TokenSource.token()`: `DevTokenSource` → `dev:<uid>` today, Firebase later. The hello has request id `"hello"`, so an `error` answering it carries `re: "hello"`.
+- **Hello:** every (re)connect sends `hello{protocol:1, token, appVersion, name, roomId?, lastVersion?, games?}` (`games` when the socket was built with it; the app passes `supportedGames`). The token comes from `TokenSource.token()`: `DevTokenSource` → `dev:<uid>` today, Firebase later. The hello has request id `"hello"`, so an `error` answering it carries `re: "hello"`.
 - **Backoff:** 0.5 s doubling to a 15 s cap, ±30 % jitter. It resets on `welcome`. `serverRestarting{retryAfterMs}` sets the next delay instead.
 - **Heartbeat:** a `ping` every 10 s. Two unanswered pings force a reconnect. Pongs give `rtt` and `clockOffsetMs`.
 - **Close codes:**

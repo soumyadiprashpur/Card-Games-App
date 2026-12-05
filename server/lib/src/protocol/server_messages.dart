@@ -5,6 +5,8 @@
 library;
 
 import 'package:engine_29/engine_29.dart';
+import 'package:poker_engine/poker_engine.dart'
+    show PokerLegalActions, PokerSeatView;
 
 import 'errors.dart';
 import 'events.dart';
@@ -62,6 +64,7 @@ sealed class ServerMsg {
           seats: [for (final s in objs(j['seats'])) SeatStatus.fromJson(s)],
           events: [for (final e in objs(j['events'])) PublicEvent.fromJson(e)],
         ),
+      'pokerState' => PokerStateMsg.fromJson(j),
       'actionResult' => ActionResult(
           re: re,
           actionId: j['actionId'] as String,
@@ -143,8 +146,13 @@ class SeatInfoView {
     required this.control,
     required this.away,
     required this.leftMatch,
+    this.wins,
   });
   final int seat;
+
+  /// Poker rooms only: matches this seat's player has won in the room
+  /// (moves with the player on `sit` / `swap`). Absent for 29.
+  final int? wins;
 
   /// `empty` / `human` / `bot`.
   final String kind;
@@ -168,9 +176,11 @@ class SeatInfoView {
         'control': control,
         'away': away,
         'leftMatch': leftMatch,
+        if (wins != null) 'wins': wins,
       };
 
   factory SeatInfoView.fromJson(Map<String, Object?> j) => SeatInfoView(
+        wins: j['wins'] as int?,
         seat: j['seat'] as int,
         kind: j['kind'] as String,
         playerId: j['playerId'] as String?,
@@ -197,9 +207,18 @@ class RoomInfo {
     required this.matchNo,
     this.expiresAt,
     this.idleClosesAt,
+    this.game = '29',
+    this.seatCount = 4,
   });
   final String roomId;
   final String code;
+
+  /// `"29"` or `"poker"` (always sent; older clients ignore it).
+  final String game;
+
+  /// Number of seats: 4 for 29, `PokerConfig.minSeats..maxSeats` for poker.
+  /// `seats` has exactly this many entries.
+  final int seatCount;
 
   /// `lobby` / `playing` / `closed`.
   final String status;
@@ -224,6 +243,8 @@ class RoomInfo {
   Map<String, Object?> toJson() => {
         'roomId': roomId,
         'code': code,
+        'game': game,
+        'seatCount': seatCount,
         'status': status,
         'hostPlayerId': hostPlayerId,
         'botDifficulty': botDifficulty,
@@ -253,6 +274,8 @@ class RoomInfo {
       matchNo: j['matchNo'] as int,
       expiresAt: j['expiresAt'] as int?,
       idleClosesAt: j['idleClosesAt'] as int?,
+      game: j['game'] as String? ?? '29',
+      seatCount: j['seatCount'] as int? ?? 4,
     );
   }
 }
@@ -354,6 +377,90 @@ class StateMsg extends ServerMsg {
         'seats': [for (final s in seats) s.toJson()],
         'events': [for (final e in events) e.toJson()],
       };
+}
+
+/// The poker counterpart of [StateMsg] (`t: "pokerState"`, poker rooms
+/// only). Carries only the recipient's own [PokerSeatView]: its own hole
+/// cards, and other seats' cards only once shown at a showdown (inside the
+/// hand results).
+class PokerStateMsg extends ServerMsg {
+  const PokerStateMsg({
+    super.re,
+    required this.roomId,
+    required this.stateVersion,
+    required this.view,
+    required this.legal,
+    this.turnSeat,
+    this.turnDeadline,
+    this.turnLimitMs,
+    this.pauseUntil,
+    this.handAck,
+    required this.serverNow,
+    required this.seats,
+  });
+  final String roomId;
+  final int stateVersion;
+
+  /// The recipient's own view (`PokerSeatView.toJson`).
+  final PokerSeatView view;
+
+  /// What the recipient may do now. `PokerLegalActions.none` (empty) unless
+  /// it is the recipient's turn, the room is playing and its seat is
+  /// human-controlled. Use this, not `view.legal`.
+  final PokerLegalActions legal;
+  final int? turnSeat;
+
+  /// Server epoch ms when the human on turn times out (then the server
+  /// checks or folds for them); with [turnLimitMs], the full turn length.
+  final int? turnDeadline;
+  final int? turnLimitMs;
+
+  /// The pause after a hand (results on screen) ends at this server epoch
+  /// ms, or earlier when every connected human sent `handAck`.
+  final int? pauseUntil;
+  final HandAckStatus? handAck;
+  final int serverNow;
+  final List<SeatStatus> seats;
+
+  @override
+  String get t => 'pokerState';
+  @override
+  Map<String, Object?> body() => {
+        'roomId': roomId,
+        'stateVersion': stateVersion,
+        'view': view.toJson(),
+        'legal': legal.toJson(),
+        'turnSeat': turnSeat,
+        'turnDeadline': turnDeadline,
+        if (turnLimitMs != null) 'turnLimitMs': turnLimitMs,
+        'pauseUntil': pauseUntil,
+        if (handAck != null) 'handAck': handAck!.toJson(),
+        'serverNow': serverNow,
+        'seats': [for (final s in seats) s.toJson()],
+      };
+
+  factory PokerStateMsg.fromJson(Map<String, Object?> j) {
+    Map<String, Object?> obj(Object? v) => (v as Map).cast<String, Object?>();
+    return PokerStateMsg(
+      re: j['re'] as String?,
+      roomId: j['roomId'] as String,
+      stateVersion: j['stateVersion'] as int,
+      view: PokerSeatView.fromJson(obj(j['view'])),
+      legal: PokerLegalActions.fromJson(obj(j['legal'])),
+      turnSeat: j['turnSeat'] as int?,
+      turnDeadline: j['turnDeadline'] as int?,
+      turnLimitMs: j['turnLimitMs'] as int?,
+      pauseUntil: j['pauseUntil'] as int?,
+      handAck: j['handAck'] == null
+          ? null
+          : HandAckStatus.fromJson(obj(j['handAck'])),
+      serverNow: j['serverNow'] as int,
+      seats: [
+        for (final s in (j['seats'] as List? ?? const []))
+          SeatStatus.fromJson(obj(s))
+      ],
+    );
+  }
 }
 
 /// `state.handAck`: who has acknowledged the result of hand [hand]

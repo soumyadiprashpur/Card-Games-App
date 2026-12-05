@@ -1,10 +1,11 @@
 # cardgame_server
 
-Authoritative game server for online private rooms of 29 (Milestone 5).
+Authoritative game server for online private rooms of 29 (Milestone 5) and
+No-Limit Hold'em poker (rooms carry a game type, see "Poker rooms" below).
 Design: `docs/friends/server.md`, with `docs/PLAN-friends.md` §0 on top
 (one always-on VM, `STORE=memory|sqlite`, no Firestore, no leases).
-Game rules come only from `packages/engine_29` (path dependency); the server
-never changes them.
+Game rules come only from `packages/engine_29` and `packages/poker_engine`
+(path dependencies); the server never changes them.
 
 Status: **S1–S4 are done and wired**: protocol v1, room actor, WebSocket
 transport, turn timers / takeover / reclaim / Skip (`TimerPolicy`), the room
@@ -20,7 +21,7 @@ export PATH="$PATH:/c/src/flutter/bin"   # Git Bash on this PC
 cd server
 dart pub get
 dart analyze
-dart test            # 192 tests, ~25 s (room tests on fake time; socket,
+dart test            # 218 tests, ~25 s (room tests on fake time; socket,
                      # restart and bin tests on real sockets)
 ```
 
@@ -68,23 +69,24 @@ dart test            # 192 tests, ~25 s (room tests on fake time; socket,
 | `clock/clock.dart` | `Clock` / `ClockTimer` interfaces, `SystemClock`. |
 | `clock/fake_clock.dart` | `FakeClock` (`advance`, `advanceToNextTimer`). |
 | `protocol/client_messages.dart` | Sealed `ClientMsg` (+ `BotDifficulty`), strict `fromJson` (§4.2, §8.3). |
-| `protocol/server_messages.dart` | Sealed `ServerMsg`: `Welcome`, `RoomMsg`/`RoomInfo`, `StateMsg`, `ActionResult`, `ErrorMsg`, `Pong`, `HostChanged`, `Kicked`, `Left`, `RoomClosed`, `ServerRestarting`, `HandAckStatus`; `toJson` and `fromJson`. |
+| `protocol/server_messages.dart` | Sealed `ServerMsg`: `Welcome`, `RoomMsg`/`RoomInfo`, `StateMsg`, `PokerStateMsg`, `ActionResult`, `ErrorMsg`, `Pong`, `HostChanged`, `Kicked`, `Left`, `RoomClosed`, `ServerRestarting`, `HandAckStatus`; `toJson` and `fromJson`. |
 | `protocol/events.dart` | `PublicEvent`, `EventKind`. |
 | `protocol/errors.dart` | `ErrorCode` (wire names, retryable), `ProtocolException`. |
 | `protocol/validation.dart` | Field checks, `sanitizeName`, `compareAppVersions`, JSON depth. |
 | `protocol/codec.dart` | `decodeClientFrame` (size, depth, parse), `encodeServerMsg`, `ridOf`. |
 | `auth/authenticator.dart` | `Authenticator` interface, `AuthedUser`, `AuthException`. |
 | `auth/dev_authenticator.dart` | `dev:<uid>` tokens; refuses to construct in production env. |
-| `bots/bot_runner.dart` | `BotRunner` interface, `BotJob`, `InlineBotRunner`, `defaultBotFor` (Easy = MediumBot, Hard = HardBot). |
+| `bots/bot_runner.dart` | `BotRunner` interface (`decide` for 29, `decidePoker` for poker), `BotJob`, `PokerBotJob`, `InlineBotRunner`, `defaultBotFor` (Easy = MediumBot, Hard = HardBot), `defaultPokerBotFor` (Easy = EasyPokerBot, Hard = HardPokerBot). |
 | `net/outbox.dart` | `Outbox`: the only way room code talks to a client. |
 | `store/room_store.dart` | `RoomStore` interface + `StoredRoom`, `CommittedAction`, `RoomCommit`, exceptions. |
 | `store/memory_store.dart` | `InMemoryRoomStore` (deep copies via JSON; failure injection; counters). |
 | `store/sqlite_store.dart` | `SqliteRoomStore`, `openSqliteStore` (S4). |
 | `net/server_app.dart` | `bootServer` (what `bin/` runs), `buildServer`, `openStoreFor`, `ServerApp` (start / graceful shutdown). |
 | `room/room_model.dart` | Immutable `Room`, `Seat`, `ActiveMatch`, `DedupeEntry` + JSON. |
-| `room/room_actor.dart` | `RoomActor`: mailbox, lobby, match, commit, fan-out, bots, hand pause, Skip batching, `stop()`. Implements `RoomControl`. |
+| `room/room_actor.dart` | `RoomActor`: mailbox, lobby, match, commit, fan-out, bots, hand pause, Skip batching, `stop()`. Implements `RoomControl`. The game-specific parts are overridable hooks (`_withNewMatch`, `_onAction`, `_broadcastState`, `_sendState`, `_atReclaimBoundary`, `_autoMove`, `_scheduleBot`, `_joinOrder`, `_setSeats`, `progress`, …). |
+| `room/poker_room_actor.dart` | `PokerRoomActor extends RoomActor` (a `part` of `room_actor.dart`): the poker hooks — `pokerAction` via `PokerEngine.apply`, `pokerState` fan-out, check/fold on timeout, reclaim at the hand boundary, `setSeats`, wins and the post-match lobby. |
 | `room/room_policy.dart` | S3 hooks: `RoomPolicy` (no-op default), `RoomControl`, `CommitInfo`, `ActionSource`. |
-| `room/timer_policy.dart` | `TimerPolicy`: turn timers, away, disconnect grace / takeover, automatic reclaim, host migration, idle close, Skip. |
+| `room/timer_policy.dart` | `TimerPolicy`: turn timers, away, disconnect grace / takeover, automatic reclaim, host migration, idle close, Skip. Game-independent (reads `RoomControl.progress`), so it drives poker rooms too. |
 | `room/sweeper.dart` | `Sweeper`: periodic close of expired / idle rooms + store purge. |
 | `room/registry.dart` | `RoomRegistry`: create (codes, limits), join, load from store, membership index. |
 | `room/codes.dart` | `IdGenerator` (codes, roomIds, seeds, dealer, jitter from an injected `Random`), `pickFreeCode`. |
@@ -168,6 +170,61 @@ Tests:
   (`reason`: `left` | `disconnected`): to everyone still connected, right
   before the `room` that shows the new host. Never carries a uid. Clients
   that do not know it drop it (unknown `t`).
+
+### Poker rooms (2026-12-05; protocol v1 additions)
+
+Full field reference: `docs/friends/server.md` §13. In short:
+
+- **Client → server.**
+  - `hello.games?: ["29","poker"]` — games the client can play; absent =
+    29 only. Joining a poker room without `"poker"` → `upgrade_required`.
+  - `createRoom.game?: "29"|"poker"` (absent = `"29"`: old clients get 29),
+    `createRoom.seats?: 2..10` (poker only, default 6; a 29 room must have
+    4), `createRoom.seat?` 0..seats-1 for poker.
+  - `setSeats{seats: 2..10}` — new; poker lobby, host only. Grow = empty
+    seats at the end. Shrink = humans in removed seats **move** to the
+    lowest free seats (empty first, then bot seats, whose bots are
+    dropped), in order; more humans than seats → `room_full`, nothing
+    changes. A finished match's state is dropped.
+  - `pokerAction{actionId, expectedVersion, move: PokerMove JSON}` — new;
+    poker rooms only. `move`: `fold` / `check` / `call` / `bet{amountTo}` /
+    `raise{amountTo}` / `allIn` (street totals). Same dedupe, stale,
+    reject and rate-limit rules as `action`. (`action` is `bad_request` in
+    a poker room, `pokerAction` / `setSeats` in a 29 room; `skipVote` is
+    `bad_request` in poker.)
+  - `sit` / `swap` / `joinRoom.seat` parse up to seat 9 in the server's
+    session (`ClientMsg.fromJson(maxSeat: maxSeatIndex)`); the room answers
+    `bad_request` for a seat it does not have, and so does the session for
+    a client in no room (v1's 0..3 rule; `ClientMsg.fromJson`'s default is
+    still 0..3).
+  - `handAck{handNumber}` acks the hand whose result is shown.
+- **Server → client.**
+  - `room.game` (`"29"`/`"poker"`) and `room.seatCount` (4, or 2..10) are
+    always sent; `room.seats` has `seatCount` entries; `seats[].wins?`
+    (poker: matches won in this room, moves with the player); `teamWins`
+    is `[0,0]` in poker.
+  - `pokerState` (new; instead of `state` in poker rooms): `roomId`,
+    `stateVersion`, `view` (`PokerSeatView` JSON: own hole cards only;
+    others only in `shown` of finished hands), `legal` (`PokerLegalActions`
+    JSON; empty unless it is your turn, the room is playing and you are
+    human-controlled — use it, not `view.legal`), `turnSeat?`,
+    `turnDeadline?`, `turnLimitMs?`, `pauseUntil?`, `handAck?`,
+    `serverNow`, `seats[]` (`seat`, `control`, `connected`, `away`).
+- **Behaviour** (`PokerRoomActor`): single writer, commit before
+  broadcast, idempotent ids, stale rejection, SQLite persistence and
+  restart-resume (snapshot adds `game` and `poker`; 29 snapshots
+  unchanged), the lobby (sit, swap, kick, ready, start, `setBots` → Easy /
+  Hard poker bots fill empty seats, `setSeats`, host migration); 30 s per
+  action then **check if legal, else fold** (`to-<v>`), two timeouts →
+  away + bot until `reclaimSeat`; 60 s disconnect grace → bot; the seat
+  returns at the next **hand** boundary; pause after each hand
+  (`pokerHandPause` 6 s, `POKER_HAND_PAUSE_MS`, or all `handAck`s);
+  busted players stay seated as spectators; match end → lobby with the
+  winner's `wins + 1` and rematch votes like 29.
+- **Tests:** `test/room/poker_room_test.dart` (20) and
+  `test/integration/poker_socket_test.dart` (4 socket clients, full match).
+  `PrivacyAuditor` checks every `pokerState`; `SimClient` plays poker
+  (`hello` now declares both games); `fastTestPokerBot` for speed.
 
 ---
 
