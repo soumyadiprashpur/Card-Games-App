@@ -35,6 +35,44 @@ void main() {
     doubleWorlds: 80,
   );
 
+  test('a bidder holding only trump reveals to win a trick worth points', () {
+    // The bidder can't follow, holds nothing but trump, and an opponent is
+    // winning a trick worth 2+ points. Playing a trump face down throws it
+    // away; calling for the reveal wins the trick. (The reveal margin used
+    // to block this when the call was better by only a few points.)
+    const bots = [MediumBot(), MediumBot(), MediumBot(), MediumBot()];
+    var cases = 0, calls = 0;
+    for (var seed = 1; seed <= 400 && cases < 30; seed++) {
+      var s = Engine.newMatch(matchSeed: seed, firstDealer: seed % 4);
+      for (var i = 0; i < 400 && s.phase != Phase.matchEnd; i++) {
+        final seat = s.turn!;
+        if (s.phase == Phase.play &&
+            seat == s.bidder &&
+            s.trumpSuit != null &&
+            s.currentTrick.isNotEmpty) {
+          final legal = Engine.legalActions(s, seat);
+          final hand = [...s.hands[seat], if (s.faceDown != null) s.faceDown!];
+          final played = [for (final p in s.currentTrick) p.card];
+          final w = s.currentTrick[trickWinnerIndex(played)].seat;
+          if (legal.contains(const CallRevealMove()) &&
+              hand.isNotEmpty &&
+              hand.every((c) => c.suit == s.trumpSuit) &&
+              Seats.team(w) != Seats.team(seat) &&
+              played.fold<int>(0, (x, c) => x + c.points) >= 2) {
+            cases++;
+            final m = fastHard.choose(
+                Engine.viewFor(s, seat), legal, Rng(seed * 997 + i));
+            if (m is CallRevealMove) calls++;
+          }
+        }
+        s = (Engine.apply(s, botAction(s, bots[seat])) as Accepted).state;
+      }
+    }
+    expect(cases, greaterThanOrEqualTo(10));
+    expect(calls / cases, greaterThanOrEqualTo(0.8),
+        reason: 'called $calls of $cases');
+  });
+
   test('sampled worlds are consistent with the view', () {
     const bots = [MediumBot(), MediumBot(), MediumBot(), MediumBot()];
     var checked = 0;
@@ -86,7 +124,9 @@ void main() {
   test('HardBot uses all six trump options and calls for reveals', () {
     final choices = <TrumpChoice>{};
     var calls = 0;
-    for (var seed = 1; seed <= 40 && (choices.length < 6 || calls == 0); seed++) {
+    for (var seed = 1;
+        seed <= 40 && (choices.length < 6 || calls == 0);
+        seed++) {
       var s = Engine.newMatch(matchSeed: seed, firstDealer: seed % 4);
       const bots = [fastHard, fastHard, fastHard, fastHard];
       while (s.phase != Phase.matchEnd) {

@@ -6,8 +6,9 @@
 //   dart run tool/hard_eval.dart self <fromSeed> <toSeed>
 //   dart run tool/hard_eval.dart vs <fromSeed> <toSeed> [b.param=..]
 //   dart run tool/hard_eval.dart hands <fromSeed> <toSeed>
+//   dart run tool/hard_eval.dart hvs <fromSeed> <toSeed> [b.param=..]  (hands against a baseline HardBot)
 // Optional HardBot parameters:
-//   pw= ex= rex= bw= tw= dw= bt= opm= dt= rt= sf= sm= rm=
+//   pw= ex= rex= bw= tw= dw= bt= opm= dt= rt= sf= sm= rm= rmd=
 //
 // "matches": every seed is played twice with the teams swapped (Hard on NS,
 // then Hard on EW). With "easy", the Hard team is a HardBot plus a MediumBot
@@ -26,6 +27,7 @@
 // then add up the counters printed on the STATS lines.
 import 'package:engine_29/engine_29.dart';
 import 'package:engine_29/src/hard_bot.dart' show debugBidderChance;
+import 'package:engine_29/src/hard_bot.dart' as hb;
 
 class TimedBot extends Bot {
   TimedBot(this.inner);
@@ -72,10 +74,16 @@ class Stats {
   /// Score gained by the doubling team because of doubling and redoubling
   /// (the difference to the undoubled result).
   int doubleNet = 0;
+
   /// Sum of the Hard team's score changes (own minus the opponents').
   int teamNet = 0;
   int calls = 0, callThenNonTrump = 0, callPartnerWinning = 0;
   int callLedTrump = 0, callZeroNoTrump = 0;
+
+  /// Times a seat could call, held trump, an opponent was winning the trick
+  /// and it held 2+ points, but the seat played a card instead (a missed
+  /// ruff, in hindsight), out of [callChances] times a call was legal.
+  int missedRuff = 0, callChances = 0;
 
   String percent(int a, int b) =>
       b == 0 ? '-' : '${(100 * a / b).toStringAsFixed(0)}%';
@@ -94,7 +102,8 @@ class Stats {
     print('  reveal calls $calls: then played a non-trump '
         '${percent(callThenNonTrump, calls)}, partner already winning '
         '$callPartnerWinning, led suit was trump $callLedTrump, '
-        '0-point trick holding no trump $callZeroNoTrump');
+        '0-point trick holding no trump $callZeroNoTrump; '
+        'could call $callChances times, missed ruffs $missedRuff');
   }
 }
 
@@ -105,8 +114,37 @@ MatchState watchedPlayOut(
     [int? hardTeam]) {
   int? pendingCaller;
   while (s.phase != Phase.matchEnd) {
+    hb.debugPlayLog = [];
     final a = botAction(s, bots[s.turn!]);
     final seat = a.seat;
+    final legalNow = Engine.legalActions(s, seat);
+    if (watch(seat) && legalNow.contains(const CallRevealMove())) {
+      st.callChances++;
+      final t = s.trumpSuit;
+      if (a.move is PlayCardMove && t != null && s.currentTrick.isNotEmpty) {
+        final hand = [
+          ...s.hands[seat],
+          if (seat == s.bidder && s.faceDown != null) s.faceDown!,
+        ];
+        final played = [for (final p in s.currentTrick) p.card];
+        final w = s.currentTrick[trickWinnerIndex(played)].seat;
+        final pts = played.fold<int>(0, (x, c) => x + c.points);
+        if (hand.any((c) => c.suit == t) &&
+            Seats.team(w) != Seats.team(seat) &&
+            pts >= 2) {
+          st.missedRuff++;
+          final role = seat == s.bidder
+              ? 'bidder'
+              : Seats.team(seat) == Seats.team(s.bidder!)
+                  ? 'partner'
+                  : 'defender';
+          print('MISS $role trick ${s.trickNumber} pts $pts trump $t '
+              'choice ${s.trumpChoice?.name} hand $hand trick $played '
+              'played ${(a.move as PlayCardMove).card} '
+              'values ${hb.debugPlayLog}');
+        }
+      }
+    }
     if (a.move is CallRevealMove && watch(seat)) {
       st.calls++;
       final t = s.trumpSuit;
@@ -140,9 +178,8 @@ MatchState watchedPlayOut(
         final ok = r.scoreChange! > 0;
         final bidder = r.bidder!;
         if (hardTeam != null) {
-          st.teamNet += Seats.team(bidder) == hardTeam
-              ? r.scoreChange!
-              : -r.scoreChange!;
+          st.teamNet +=
+              Seats.team(bidder) == hardTeam ? r.scoreChange! : -r.scoreChange!;
         }
         if (watch(bidder)) {
           st.bids++;
@@ -200,12 +237,13 @@ void main(List<String> args) {
       sacrificeFloor: f('sf', def.sacrificeFloor),
       sacrificeMargin: f('sm', def.sacrificeMargin),
       revealMargin: f('rm', def.revealMargin),
+      defenderRevealMargin: f('rmd', def.defenderRevealMargin),
     );
   }
 
   final hard = TimedBot(build(''));
   const medium = MediumBot();
-  final opponent = mode == 'vs' ? build('b.') : medium;
+  final opponent = mode == 'vs' || mode == 'hvs' ? build('b.') : medium;
 
   if (mode == 'matches' || mode == 'vs') {
     var wins = 0, games = 0;
@@ -263,6 +301,7 @@ void main(List<String> args) {
       sacrificeFloor: inner.sacrificeFloor,
       sacrificeMargin: inner.sacrificeMargin,
       revealMargin: inner.revealMargin,
+      defenderRevealMargin: inner.defenderRevealMargin,
     );
     final bots = <Bot>[bot, bot, bot, bot];
     for (var seed = from; seed <= to; seed++) {
@@ -272,7 +311,8 @@ void main(List<String> args) {
         if (s.phase == Phase.doubleOpp && line == null) {
           final b = s.bidder!;
           final seats = [Seats.next(b), (b + 3) % 4, b, Seats.partner(b)];
-          line = 'DBL ${s.scores[Seats.team(b)]} ${s.scores[1 - Seats.team(b)]}';
+          line =
+              'DBL ${s.scores[Seats.team(b)]} ${s.scores[1 - Seats.team(b)]}';
           for (final x in seats) {
             final p = debugBidderChance(bot, Engine.viewFor(s, x),
                 botRng(s.matchSeed, s.stateVersion, x));
@@ -283,7 +323,9 @@ void main(List<String> args) {
         s = (Engine.apply(s, botAction(s, bots[s.turn!])) as Accepted).state;
         if (line != null && s.handNumber != prevHand ||
             s.phase == Phase.matchEnd) {
-          if (line != null) print('$line ${s.lastHandResult!.scoreChange! > 0 ? 1 : 0}');
+          if (line != null) {
+            print('$line ${s.lastHandResult!.scoreChange! > 0 ? 1 : 0}');
+          }
           line = null;
         }
       }
@@ -293,7 +335,8 @@ void main(List<String> args) {
     for (var seed = from; seed <= to; seed++) {
       for (final hardTeam in [Teams.ns, Teams.ew]) {
         final bots = <Bot>[
-          for (var s = 0; s < 4; s++) Seats.team(s) == hardTeam ? hard : medium,
+          for (var s = 0; s < 4; s++)
+            Seats.team(s) == hardTeam ? hard : opponent,
         ];
         var s = Engine.newMatch(matchSeed: seed, firstDealer: seed % 4);
         while (s.handNumber == 1) {

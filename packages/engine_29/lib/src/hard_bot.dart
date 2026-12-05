@@ -42,7 +42,8 @@ class HardBot extends Bot {
     this.redoubleThreshold = 0.72,
     this.sacrificeFloor = 0.3,
     this.sacrificeMargin = 0.2,
-    this.revealMargin = 50,
+    this.revealMargin = 0,
+    this.defenderRevealMargin = 0,
   }) : assert(rolloutExactCards <= exactCards,
             'rolloutExactCards must not exceed exactCards');
 
@@ -88,9 +89,16 @@ class HardBot extends Bot {
 
   /// Call for a reveal only when its average play-out value beats the best
   /// card by more than this (value units: ±1000 for made/set plus the
-  /// card-point margin). The play-outs see every card, so they treat the
-  /// reveal as free; this margin stands for what it gives away.
+  /// card-point margin). 0 by default: duplicate-hand tests found no gain
+  /// from a bias against calling (50 used to be the default), and the bias
+  /// made the bidder throw away trump face down instead of revealing to win
+  /// a trick. See tool/hard_eval.dart (hvs mode, missed-ruff counter).
   final double revealMargin;
+
+  /// [revealMargin] for the bidder's opponents. They don't know the trump,
+  /// so a reveal also tells them something the play-outs already assume
+  /// they know: their margin can be lower.
+  final double defenderRevealMargin;
 
   @override
   Move choose(SeatView v, List<Move> legal, Rng rng) {
@@ -132,7 +140,10 @@ class HardBot extends Bot {
   // ------------------------------------------------------------- auction
 
   Move _auction(SeatView v, List<Move> legal, Rng rng) {
-    final bids = [for (final m in legal) if (m is BidMove) m.value];
+    final bids = [
+      for (final m in legal)
+        if (m is BidMove) m.value
+    ];
     if (bids.isEmpty) return const PassMove();
     final lowest = bids.reduce(math.min);
     final me = v.seat;
@@ -346,12 +357,35 @@ class HardBot extends Bot {
         }
         if (m != double.negativeInfinity) callVal += m;
       }
-      if (callVal > bestVal + revealMargin * total) best = const CallRevealMove();
+      final margin = sign > 0 ? revealMargin : defenderRevealMargin;
+      if (callVal > bestVal + margin * total) best = const CallRevealMove();
     }
     if (total <= 0) return legal.first;
+    final log = debugPlayLog;
+    if (log != null) {
+      log.clear();
+      for (final c in cardMoves) {
+        log.add('${Card.fullDeck[c]}=${(cardSum[c] / total).round()}');
+      }
+      if (hasCall) {
+        var callVal = 0.0;
+        for (var g = 0; g < 5; g++) {
+          var m = double.negativeInfinity;
+          for (var f = 0; f < 32; f++) {
+            if (callSeen[g][f] && callSum[g][f] > m) m = callSum[g][f];
+          }
+          if (m != double.negativeInfinity) callVal += m;
+        }
+        log.add('call=${(callVal / total).round()}');
+      }
+    }
     return best;
   }
 }
+
+/// Debug hook: when not null, each card-play decision writes its average
+/// values here (card=value ..., call=value).
+List<String>? debugPlayLog;
 
 // ===================================================================
 // Card encoding: index = suit * 8 + rank index (J=0 … 7=7), so a lower
@@ -448,8 +482,9 @@ class _Sim {
   int get cardsLeft => 32 - 4 * (trickNo - 1) - trickLen;
 
   /// [seat]'s cards including the bidder's face-down card.
-  int eff(int seat) =>
-      seat == bidder && faceDown >= 0 ? hand[seat] | (1 << faceDown) : hand[seat];
+  int eff(int seat) => seat == bidder && faceDown >= 0
+      ? hand[seat] | (1 << faceDown)
+      : hand[seat];
 
   /// Claiming the pair is always right, so the simulator does it at once.
   void autoClaim() {
@@ -600,10 +635,7 @@ int _policy(_Sim s) {
           bestScore = score;
           best = low;
         }
-      } else if (pm == 0 &&
-          ep & tm != 0 &&
-          opp & _sm(suit) != 0 &&
-          suit != t) {
+      } else if (pm == 0 && ep & tm != 0 && opp & _sm(suit) != 0 && suit != t) {
         // Partner can ruff.
         final low = _bottom(mine);
         final score = 4 - _cardPts(low);
@@ -687,7 +719,8 @@ int _policy(_Sim s) {
       // After a reveal, trump cards already in the trick count too.
       final tt = trickMask & tm;
       final topMine = _top(myT);
-      if ((tt == 0 || topMine < _top(tt)) && (trickPts >= 1 || s.trickNo >= 6)) {
+      if ((tt == 0 || topMine < _top(tt)) &&
+          (trickPts >= 1 || s.trickNo >= 6)) {
         return 32;
       }
     }
@@ -756,6 +789,7 @@ class _Evaluator {
 
   final int exactCards;
   final int rolloutExactCards;
+
   /// One level per card left (at most 32) plus one reveal call and the
   /// final position, with room to spare.
   final List<_Sim> _stack = List.generate(40, (_) => _Sim());
@@ -991,8 +1025,8 @@ const int _bidderModelDeals = 24;
 
 /// A deal like [d] in which the first four cards of the seats marked in
 /// [keep] stay put and every other card is dealt again at random.
-_Deal _redeal(
-    _Deal d, List<bool> keep, Rng rng, double Function(List<int> first) weight) {
+_Deal _redeal(_Deal d, List<bool> keep, Rng rng,
+    double Function(List<int> first) weight) {
   var kept = 0;
   for (var x = 0; x < 4; x++) {
     if (keep[x]) kept |= d.first[x];
@@ -1190,7 +1224,9 @@ List<_World> _sampleWorlds(SeatView v, Rng rng, int n) {
       // choice. It can only use a card the bidder still has from batch two.
       final seventhOptions = s.hand[bidder] & ~f4[bidder];
       final choice = _modelChoice(
-        f4[bidder], rng, allowSeventh: seventhOptions != 0,
+        f4[bidder],
+        rng,
+        allowSeventh: seventhOptions != 0,
       );
       if (choice == TrumpChoice.seventhCard) {
         final seventh = _pickBits(seventhOptions, 1, rng);
@@ -1232,7 +1268,8 @@ int _pickBits(int m, int k, Rng rng) {
 }
 
 /// Deals [unseen] into seats with capacities [cap], avoiding suits in [voids].
-List<int>? _dealSlots(List<int> unseen, List<int> cap, List<int> voids, Rng rng) {
+List<int>? _dealSlots(
+    List<int> unseen, List<int> cap, List<int> voids, Rng rng) {
   final cards = List<int>.of(unseen);
   int eligible(int card) {
     var count = 0;
@@ -1469,7 +1506,8 @@ String? debugCheckSampledWorlds(SeatView v, Rng rng, int n) {
       return fail('own face-down card missing');
     }
     final rc = v.revealedTrumpCard;
-    if (rc != null && played & (1 << _ci(rc)) == 0 &&
+    if (rc != null &&
+        played & (1 << _ci(rc)) == 0 &&
         s.hand[bidder] & (1 << _ci(rc)) == 0) {
       return fail('revealed 7th card not in the bidder\'s hand');
     }

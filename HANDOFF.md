@@ -4,6 +4,7 @@
 > the first unchecked step.** Everything you need is here or in the files it links.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05, later)
+- **HardBot reveal fix:** `revealMargin` 50 → 0 (new `defenderRevealMargin`, also 0). The bot already valued the reveal higher but the margin blocked it (e.g. a bidder holding only trump threw one away face down). Duplicate hands: +36 net over 4000 vs the old bot; missed ruffs in self-play down ~70%. `tool/hard_eval.dart`: new `hvs` mode (hands vs a baseline HardBot), a missed-ruff counter and MISS lines. No public 29 bot code exists to borrow (the Bhoos Smart Bots winners used ISMCTS, the same family as our sampling bot).
 - **Table UI tweaks (user requests):** during bidding West/East sit at the left/right edges (partner top); smaller cards (hand max 72, trick max 68); the portrait hand is always one row: up to 8 cards overlap a little, with the points badge moved under the rank (`PlayingCard.leftIndex`) so it stays visible. The felt keeps the trick clear of the whole TRUMP slot box.
 - **Friends mode is complete for local play.** The last polish round is pushed. Tests: engine 92, server **197**, app **541** (twice), all green.
   - The host-change notice is a themed banner above the table, so it doesn't cover the hand. In the lobby it's a themed SnackBar.
