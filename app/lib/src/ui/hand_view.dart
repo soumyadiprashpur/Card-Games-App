@@ -9,8 +9,8 @@ import 'table_ctx.dart';
 
 /// The human's cards.
 ///
-/// Portrait: one row when the cards fit at [HandView.minOneRowCard] or
-/// more, otherwise two even rows (4 across at most).
+/// Always one row. Portrait cards sit side by side when they fit at
+/// [HandView.minOneRowCard] or more, otherwise they overlap a little.
 /// Landscape: one overlapping fan. Playable cards are raised and the others
 /// dimmed, only while a card must be chosen. The face-down 7th card lives
 /// in the TRUMP slot (and joins the hand only when it is the last card).
@@ -36,6 +36,10 @@ class HandView extends ConsumerWidget {
   /// cards is laid out in one row.
   static const minOneRowCard = 54.0;
 
+  /// In an overlapping row, the share of each card's width left uncovered
+  /// (enough for the rank, suit, points badge and trump star).
+  static const minVisible = 0.52;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playable = ctx.busy ? const <Move>[] : ctx.legal;
@@ -54,7 +58,7 @@ class HandView extends ConsumerWidget {
     if (hand.isEmpty && forced != null) hand = [forced.card];
     final trumpSuit = ctx.view.trumpSuit;
 
-    Widget card(Card c, double w) {
+    Widget card(Card c, double w, {bool leftIndex = false}) {
       final mv = moveFor(c);
       return AnimatedSlide(
         duration: const Duration(milliseconds: 150),
@@ -66,6 +70,7 @@ class HandView extends ConsumerWidget {
           width: w,
           enabled: !choosingCard || mv != null,
           trump: trumpSuit != null && c.suit == trumpSuit,
+          leftIndex: leftIndex,
           onTap: mv == null ? null : () => sendMove(context, ref, mv),
         ),
       );
@@ -73,58 +78,45 @@ class HandView extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, box) {
+        final n = hand.length;
+        final avail = box.maxWidth;
+        // Landscape uses its fixed width. Portrait cards fill the row up to
+        // the cap; when they can't sit side by side at [minOneRowCard], they
+        // overlap, each still showing at least [minVisible] of its width.
+        final sideBySide = n == 0
+            ? maxCardWidth
+            : math.min(maxCardWidth, (avail - (n - 1) * _gap) / n);
+        final overlap = landscape || sideBySide < minOneRowCard;
+        final double w;
         if (landscape) {
-          final w = landscapeCardWidth;
-          final n = hand.length;
-          if (n == 0) return SizedBox(height: w * 1.4 + 8);
-          final step = n == 1
-              ? 0.0
-              : math.min(w + 6, (box.maxWidth - w) / (n - 1));
-          return SizedBox(
-            height: w * 1.4 + 8,
-            child: Center(
-              child: SizedBox(
-                width: w + step * (n - 1),
-                height: w * 1.4 + 8,
-                child: Stack(
-                  children: [
-                    for (final (i, c) in hand.indexed)
-                      Positioned(left: step * i, top: 8, child: card(c, w)),
-                  ],
-                ),
+          w = landscapeCardWidth;
+        } else if (!overlap) {
+          w = sideBySide;
+        } else {
+          w = math.min(maxCardWidth, avail / (1 + (n - 1) * minVisible));
+        }
+        if (n == 0) return SizedBox(height: w * 1.4 + 8);
+        final step = n == 1
+            ? 0.0
+            : math.min(w + (overlap ? 6 : _gap), (avail - w) / (n - 1));
+        return SizedBox(
+          height: w * 1.4 + 8,
+          child: Center(
+            child: SizedBox(
+              width: w + step * (n - 1),
+              height: w * 1.4 + 8,
+              child: Stack(
+                children: [
+                  for (final (i, c) in hand.indexed)
+                    Positioned(
+                      left: step * i,
+                      top: 8,
+                      child: card(c, w, leftIndex: step < w),
+                    ),
+                ],
               ),
             ),
-          );
-        }
-        final n = hand.length;
-        // One row when every card fits at a readable size (5 cards on a
-        // 360-wide phone), else two rows sized for 4 across, split evenly
-        // (5 → 3 + 2, never 4 + 1).
-        final fourWide = math.min(maxCardWidth, (box.maxWidth - 3 * _gap) / 4);
-        final oneRow = n <= 4
-            ? fourWide
-            : math.min(maxCardWidth, (box.maxWidth - (n - 1) * _gap) / n);
-        final single = n <= 4 || oneRow >= minOneRowCard;
-        final w = single ? oneRow : fourWide;
-        Widget row(List<Card> cs) => Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (final (i, c) in cs.indexed)
-                Padding(
-                  padding: EdgeInsets.only(left: i == 0 ? 0 : _gap),
-                  child: card(c, w),
-                ),
-            ],
           ),
-        );
-        if (hand.isEmpty) return SizedBox(height: w * 1.4 + 8);
-        if (single) return row(hand);
-        final top = (n + 1) ~/ 2;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [row(hand.sublist(0, top)), row(hand.sublist(top))],
         );
       },
     );

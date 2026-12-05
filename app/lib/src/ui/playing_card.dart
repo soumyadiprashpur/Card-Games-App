@@ -89,6 +89,7 @@ class PlayingCard extends StatelessWidget {
     this.enabled = true,
     this.highlighted = false,
     this.trump = false,
+    this.leftIndex = false,
     this.onTap,
   });
 
@@ -97,7 +98,28 @@ class PlayingCard extends StatelessWidget {
   final bool enabled;
   final bool highlighted;
   final bool trump;
+
+  /// Puts the points badge in the left corner under the rank and suit, so
+  /// an overlapping fan (which covers the right side) still shows it.
+  final bool leftIndex;
   final VoidCallback? onTap;
+
+  Widget _badge(double w) => Container(
+    padding: EdgeInsets.symmetric(horizontal: w * 0.05),
+    decoration: BoxDecoration(
+      color: Royal.gold,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text(
+      '${card.points}',
+      style: TextStyle(
+        color: Royal.velvetDark,
+        fontSize: math.max(11.0, w * 0.17),
+        fontWeight: FontWeight.w800,
+        height: 1.15,
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +171,10 @@ class PlayingCard extends StatelessWidget {
                   ),
                 ),
                 SuitMark(suit: card.suit, size: w * 0.25),
+                if (leftIndex && card.points > 0) ...[
+                  SizedBox(height: w * 0.04),
+                  _badge(w),
+                ],
               ],
             ),
           ),
@@ -156,26 +182,8 @@ class PlayingCard extends StatelessWidget {
             alignment: const Alignment(0.2, 0.75),
             child: SuitMark(suit: card.suit, size: w * 0.49),
           ),
-          if (card.points > 0)
-            Align(
-              alignment: Alignment.topRight,
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: w * 0.05),
-                decoration: BoxDecoration(
-                  color: Royal.gold,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '${card.points}',
-                  style: TextStyle(
-                    color: Royal.velvetDark,
-                    fontSize: math.max(11.0, w * 0.17),
-                    fontWeight: FontWeight.w800,
-                    height: 1.15,
-                  ),
-                ),
-              ),
-            ),
+          if (card.points > 0 && !leftIndex)
+            Align(alignment: Alignment.topRight, child: _badge(w)),
           if (trump)
             Align(
               alignment: Alignment.bottomLeft,

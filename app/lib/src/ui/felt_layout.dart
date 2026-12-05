@@ -142,23 +142,12 @@ class _FeltDelegate extends MultiChildLayoutDelegate {
     if (hasChild(_Id.piles)) positionChild(_Id.piles, Offset(0, pilesTop));
     if (hasChild(_Id.you)) positionChild(_Id.you, Offset(0, h - you.height));
 
-    // The parts of the slot that must stay clear.
-    final slotRects = <Rect>[];
-    if (hasChild(_Id.slot)) {
-      if (slotHorizontal) {
-        slotRects.add(
-          Rect.fromLTWH(w - slot.width, slotTop, slot.width, slot.height),
-        );
-      } else {
-        final headH = math.min(slot.height, slotHeadHeight(slotCardWidth));
-        final headW = headH == slot.height
-            ? slot.width
-            : math.min(slot.width, slotHeadWidth(slotCardWidth));
-        slotRects
-          ..add(Rect.fromLTWH(w - headW, slotTop, headW, headH))
-          ..add(Rect.fromLTRB(w - slot.width, slotTop + headH, w, h));
-      }
-    }
+    // The slot's whole box stays clear: a trick card tucked beside the
+    // TRUMP card, above its captions, looks cramped.
+    final slotRects = <Rect>[
+      if (hasChild(_Id.slot))
+        Rect.fromLTWH(w - slot.width, slotTop, slot.width, slot.height),
+    ];
     final blockers = [
       ...slotRects.map((r) => r.inflate(gap / 2)),
       if (hasChild(_Id.piles))

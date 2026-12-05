@@ -584,7 +584,7 @@ void main() {
   }
 
   for (final size in const [Size(360, 640), Size(390, 844), Size(412, 915)]) {
-    testWidgets('a 5-card hand is one row in portrait at $size', (
+    testWidgets('5 to 8 cards are one row in portrait at $size', (
       tester,
     ) async {
       final cards = find.descendant(
@@ -621,16 +621,31 @@ void main() {
           _Contains(tester.getRect(find.byWidget(e.widget))),
         );
       }
-      // 6 cards don't fit one row at a readable size: two even rows.
-      await tester.pumpWidget(const SizedBox());
-      await openTable(tester, _southWithCards(6), size: size);
-      expect(
-        rows(),
-        anyOf([
-          [3, 3],
-          [6],
-        ]),
-      );
+      // 6 to 8 cards stay in one row, overlapping a little: each card keeps
+      // its rank corner (and points badge) uncovered, and all stay on screen.
+      for (final n in [6, 7, 8]) {
+        await tester.pumpWidget(const SizedBox());
+        await openTable(tester, _southWithCards(n), size: size);
+        expect(cards, findsNWidgets(n));
+        expect(rows(), [n], reason: '$n cards in one row');
+        final rects = [
+          for (final e in cards.evaluate())
+            tester.getRect(find.byWidget(e.widget)),
+        ]..sort((a, b) => a.left.compareTo(b.left));
+        for (var i = 0; i < rects.length; i++) {
+          expect(Offset.zero & size, _Contains(rects[i]));
+          if (i > 0) {
+            final shown = rects[i].left - rects[i - 1].left;
+            expect(
+              shown,
+              greaterThanOrEqualTo(
+                rects[i - 1].width * HandView.minVisible - 0.5,
+              ),
+            );
+          }
+        }
+        expect(rects.first.width, greaterThanOrEqualTo(48));
+      }
       expect(tester.takeException(), isNull);
     });
   }

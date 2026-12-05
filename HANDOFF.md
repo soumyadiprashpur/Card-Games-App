@@ -4,6 +4,7 @@
 > the first unchecked step.** Everything you need is here or in the files it links.
 
 ## ▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05, later)
+- **Table UI tweaks (user requests):** during bidding West/East sit at the left/right edges (partner top); smaller cards (hand max 72, trick max 68); the portrait hand is always one row: up to 8 cards overlap a little, with the points badge moved under the rank (`PlayingCard.leftIndex`) so it stays visible. The felt keeps the trick clear of the whole TRUMP slot box.
 - **Friends mode is complete for local play.** The last polish round is pushed. Tests: engine 92, server **197**, app **541** (twice), all green.
   - The host-change notice is a themed banner above the table, so it doesn't cover the hand. In the lobby it's a themed SnackBar.
   - The lobby status wraps and no longer gets cut off. Offline seats read "Reconnecting"/"Away".
