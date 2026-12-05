@@ -168,6 +168,25 @@ class PrivacyAuditor {
     };
     final leaked = _pokerCardsIn(wire).difference(allowed);
     if (leaked.isNotEmpty) _fail('pokerState to seat $seat leaks $leaked');
+    // Folded hands are never shown: not in a hand won by a fold, and not
+    // for a seat that had folded before (or with) the hand-ending action.
+    final prev = actor.lastPrevPokerState;
+    final act = actor.lastPokerAction;
+    for (final r in results) {
+      if (r.endedByFold && r.shown.isNotEmpty) {
+        _fail('hand ${r.handNumber} ended by a fold but shows cards');
+      }
+      if (prev == null || r.handNumber != prev.handNumber) continue;
+      for (final h in r.shown) {
+        final foldedNow = act != null &&
+            act.seat == h.seat &&
+            act.move is FoldMove &&
+            act.expectedVersion == prev.stateVersion;
+        if (prev.folded[h.seat] || foldedNow) {
+          _fail('hand ${r.handNumber} shows folded seat ${h.seat}');
+        }
+      }
+    }
     for (var o = 0; o < s.config.seats; o++) {
       if (o == seat || s.holeCards[o].isEmpty) continue;
       if (s.holeCards[o].any((c) => !allowed.contains(c.code))) {

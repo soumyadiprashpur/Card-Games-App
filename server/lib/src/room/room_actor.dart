@@ -1083,10 +1083,13 @@ class RoomActor implements RoomControl {
   /// The longest pause after a hand.
   Duration get _handPauseLength => config.handPause;
 
-  void _startGate(int handNumber) {
+  /// Starts the pause after [handNumber], until [untilMs] (default: now
+  /// plus the pause length).
+  void _startGate(int handNumber, {int? untilMs}) {
     _cancelGate();
-    final pause = _handPauseLength;
-    final g = _HandGate(handNumber, _now + pause.inMilliseconds);
+    final end = untilMs ?? _now + _handPauseLength.inMilliseconds;
+    final pause = Duration(milliseconds: end - _now);
+    final g = _HandGate(handNumber, end);
     g.timer = clock.timer(pause, () {
       _run(() async {
         if (identical(_gate, g)) _endGate();

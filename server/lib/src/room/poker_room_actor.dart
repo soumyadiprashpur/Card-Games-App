@@ -38,7 +38,26 @@ class PokerRoomActor extends RoomActor {
     super.policy,
     super.listener,
     super.log,
-  });
+  }) {
+    _resumeHandPause();
+  }
+
+  /// A room loaded from the store whose last commit ended a hand less than
+  /// `pokerHandPause` ago is still in the pause after that hand: restart
+  /// the pause for the time that is left (it is not persisted), so bots and
+  /// turn timers keep waiting exactly as they would have.
+  void _resumeHandPause() {
+    final s = _ps;
+    if (_room.status != RoomStatus.playing ||
+        s == null ||
+        s.phase == PokerPhase.matchEnd ||
+        s.recentHandResults.isEmpty) {
+      return;
+    }
+    final until = _room.updatedAtMs + config.pokerHandPause.inMilliseconds;
+    if (until <= _now) return;
+    _startGate(s.recentHandResults.last.handNumber, untilMs: until);
+  }
 
   /// The state before / the action of the last accepted poker action (for
   /// the privacy auditor and diagnostics).
@@ -288,6 +307,22 @@ class PokerRoomActor extends RoomActor {
     final prevState = m.state;
     final result = PokerEngine.apply(prevState, action);
     if (result is PokerRejected) {
+      final fallback = _fallbackMove(prevState, seat);
+      if (source == ActionSource.bot &&
+          result.code == PokerRejectCode.illegalMove &&
+          move != fallback) {
+        // A bot must never stall the table: play check / fold instead.
+        _log('room $roomId: bot chose an illegal move $move; '
+            'playing $fallback');
+        return _pokerAction(
+          seat: seat,
+          actionId: actionId,
+          expectedVersion: expectedVersion,
+          move: fallback,
+          source: source,
+          countsAsTimeout: countsAsTimeout,
+        );
+      }
       if (human) {
         final r = ActionResult(
             actionId: actionId,
@@ -363,6 +398,11 @@ class PokerRoomActor extends RoomActor {
             code: ErrorCode.storageUnavailable,
             stateVersion: curVersion(),
             retryable: true));
+      } else if (source == ActionSource.timeout) {
+        // The turn timer has fired; arm it again (and announce the new
+        // deadline) so the turn cannot hang until something else happens.
+        policy.onAutoMoveFailed();
+        _broadcastState(const []);
       } else {
         _scheduleBot();
       }
@@ -383,6 +423,11 @@ class PokerRoomActor extends RoomActor {
       _cancelGate();
     } else if (handEnded) {
       _startGate(nextState.recentHandResults.last.handNumber);
+    } else if (_gate != null && _allAcked(_gate!)) {
+      // Acting in the pause counts as the ack; with that, every connected
+      // human has acked: the pause is over (the commit hooks below restart
+      // the turn timer and the bots).
+      _cancelGate();
     }
     _broadcastState(const []);
     final seatsChanged = !_sameControl(prevRoom.seats, _room.seats);
@@ -391,6 +436,29 @@ class PokerRoomActor extends RoomActor {
     policy.onCommitted(CommitInfo(
         prev: prevRoom, next: _room, source: source, actionSeat: seat));
     _scheduleBot();
+  }
+
+  /// Check if allowed, else fold: always legal for the seat on turn.
+  PokerMove _fallbackMove(PokerState s, int seat) =>
+      PokerEngine.legalActions(s, seat).canCheck
+          ? const CheckMove()
+          : const FoldMove();
+
+  /// The bot's move for [job], or check / fold if the bot fails.
+  Future<PokerMove> _decidePoker(PokerBotJob job) async {
+    try {
+      return await bots.decidePoker(job);
+    } catch (e, st) {
+      _log('room $roomId: poker bot failed: $e\n$st');
+      return _fallbackMove(job.state, job.seat);
+    }
+  }
+
+  bool _allAcked(_HandGate g) {
+    for (var i = 0; i < _room.seats.length; i++) {
+      if (isConnected(i) && !g.acked.contains(i)) return false;
+    }
+    return true;
   }
 
   /// Match over: back to the (post-match) lobby with the same seats.
@@ -427,11 +495,9 @@ class PokerRoomActor extends RoomActor {
     final human = _room.seats[seat].control == SeatControl.human;
     final PokerMove move;
     if (human) {
-      move = PokerEngine.legalActions(s, seat).canCheck
-          ? const CheckMove()
-          : const FoldMove();
+      move = _fallbackMove(s, seat);
     } else {
-      move = await bots.decidePoker(PokerBotJob(
+      move = await _decidePoker(PokerBotJob(
           roomId: roomId, state: s, seat: seat, difficulty: difficulty));
       if (_gone) return;
     }
@@ -491,7 +557,7 @@ class PokerRoomActor extends RoomActor {
     late final Future<void> f;
     f = () async {
       try {
-        final move = await bots.decidePoker(job);
+        final move = await _decidePoker(job);
         await _run(() => _pokerAction(
               seat: seat,
               actionId: 'bot-$version',

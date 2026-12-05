@@ -243,6 +243,13 @@ class TimerPolicy extends RoomPolicy {
   }
 
   @override
+  void onAutoMoveFailed() {
+    if (_disposed) return;
+    _cancelTurn();
+    _syncTurn();
+  }
+
+  @override
   int? turnDeadlineMs() {
     if (_disposed) return null;
     final key = _desiredTurnKey();

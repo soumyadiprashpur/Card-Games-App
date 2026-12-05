@@ -165,6 +165,10 @@ class RoomPolicy {
   /// The hand-end pause ended (all acks or max time).
   void onHandPauseEnded() {}
 
+  /// A timeout move could not be saved (`storage_unavailable`); the turn
+  /// is unchanged and its timer should run again. (Poker rooms.)
+  void onAutoMoveFailed() {}
+
   /// Epoch ms when the current human turn times out (sent as
   /// `state.turnDeadline`), or null.
   int? turnDeadlineMs() => null;
