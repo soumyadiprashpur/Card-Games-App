@@ -166,7 +166,7 @@ class RoomPolicy {
   void onHandPauseEnded() {}
 
   /// A timeout move could not be saved (`storage_unavailable`); the turn
-  /// is unchanged and its timer should run again. (Poker rooms.)
+  /// is unchanged and its timer should run again.
   void onAutoMoveFailed() {}
 
   /// Epoch ms when the current human turn times out (sent as

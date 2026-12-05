@@ -93,6 +93,10 @@ class PokerRoomActor extends RoomActor {
 
   @override
   Room _withNewMatch(Room r, int matchNo) {
+    // Nothing of the last match may pace the new match's bots (a street
+    // delay) or feed the auditor.
+    lastPrevPokerState = null;
+    lastPokerAction = null;
     final state = PokerEngine.newMatch(
         matchSeed: ids.matchSeed(), config: PokerConfig(seats: r.seatCount));
     return r.copyWith(
@@ -256,6 +260,7 @@ class PokerRoomActor extends RoomActor {
 
     if (_room.status != RoomStatus.playing || m == null) {
       if (human) {
+        _rememberOldMatchId(_room.seats[seat].uid, actionId);
         reply(ActionResult(
             re: re,
             actionId: actionId,
@@ -282,6 +287,10 @@ class PokerRoomActor extends RoomActor {
       final cached = _rejected[key];
       if (cached != null) {
         reply(cached.asDuplicate(re: re, stateVersion: curVersion()));
+        return;
+      }
+      if (_isOldMatchId(seat, actionId)) {
+        reply(_oldMatchResult(re, actionId, curVersion()));
         return;
       }
       if (seatInfo.control != SeatControl.human) {
@@ -412,6 +421,7 @@ class PokerRoomActor extends RoomActor {
     lastPrevPokerState = prevState;
     lastPokerAction = action;
     if (human) {
+      _rememberMatchId(seat, actionId);
       replyTo?.send(ActionResult(
           re: re,
           actionId: actionId,

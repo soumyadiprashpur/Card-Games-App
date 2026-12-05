@@ -224,11 +224,19 @@ Full field reference: `docs/friends/server.md` §13. In short:
   seated as spectators; match end → lobby with the winner's `wins + 1`
   and rematch votes like 29. A bot that fails or picks an illegal move
   checks / folds instead (a table never stalls); a timeout whose commit
-  fails (`storage_unavailable`) re-arms the turn timer.
+  fails (`storage_unavailable`) re-arms the turn timer (29 too). Both
+  games: an `actionId` from an earlier match of the room (accepted,
+  rejected, or arriving after that match ended) is answered `match_over`
+  and never applied in a later match, even if its `expectedVersion`
+  matches (versions restart at 0; ids kept in memory per player); a repeat
+  `reclaimSeat` while the hand-back is pending is answered with `room` and
+  writes nothing.
 - **Tests:** `test/room/poker_room_test.dart` (20),
   `test/room/poker_attack_test.dart` (attack tests: bad bots, the pause,
   restarts in lobby / pause / post-match, validation, races, big bot
-  tables) and `test/integration/poker_socket_test.dart` (4 socket
+  tables), `test/room/rematch_safety_test.dart` (29 timeout retry,
+  reclaim no-op, old moves after a rematch in both games) and
+  `test/integration/poker_socket_test.dart` (4 socket
   clients, full match).
   `PrivacyAuditor` checks every `pokerState`; `SimClient` plays poker
   (`hello` now declares both games); `fastTestPokerBot` for speed.

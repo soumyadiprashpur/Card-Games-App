@@ -102,6 +102,71 @@ class RoomActor implements RoomControl {
   /// In-memory cache of rejected results: `seat:actionId` → result.
   final LinkedHashMap<String, ActionResult> _rejected = LinkedHashMap();
 
+  /// uid → action ids that belong to an earlier match of this room
+  /// (accepted, rejected, or arrived after the match ended), newest last.
+  /// A resend of one of them in a later match is answered `match_over` and
+  /// never applied, even if its `expectedVersion` happens to match (versions
+  /// restart at 0 with every match). Memory only, bounded per uid.
+  final Map<String, LinkedHashSet<String>> _oldMatchIds = {};
+
+  /// uid → accepted action ids of the current match (all of them, not only
+  /// the last `dedupePerSeat` kept for retries); retired at the next start.
+  final Map<String, LinkedHashSet<String>> _matchIds = {};
+
+  static const int _matchIdsPerUid = 1024;
+
+  static void _remember(
+      Map<String, LinkedHashSet<String>> into, String? uid, String actionId) {
+    if (uid == null) return;
+    final ids = into.putIfAbsent(uid, LinkedHashSet<String>.new);
+    ids.remove(actionId);
+    ids.add(actionId);
+    while (ids.length > _matchIdsPerUid) {
+      ids.remove(ids.first);
+    }
+  }
+
+  void _rememberOldMatchId(String? uid, String actionId) =>
+      _remember(_oldMatchIds, uid, actionId);
+
+  /// An accepted human action of the current match.
+  void _rememberMatchId(int seat, String actionId) =>
+      _remember(_matchIds, _room.seats[seat].uid, actionId);
+
+  bool _isOldMatchId(int seat, String actionId) =>
+      _oldMatchIds[_room.seats[seat].uid]?.contains(actionId) ?? false;
+
+  /// A new match was committed after [before]: every action id of the
+  /// previous match (persisted dedupe and cached rejections) becomes old.
+  void _retireMatchIds(Room before) {
+    _matchIds.forEach((uid, ids) {
+      for (final id in ids) {
+        _rememberOldMatchId(uid, id);
+      }
+    });
+    _matchIds.clear();
+    for (var i = 0; i < before.seats.length && i < before.dedupe.length; i++) {
+      for (final e in before.dedupe[i]) {
+        _rememberOldMatchId(before.seats[i].uid, e.actionId);
+      }
+    }
+    for (final key in _rejected.keys) {
+      final colon = key.indexOf(':');
+      final seat = int.tryParse(key.substring(0, colon));
+      if (seat == null || seat >= before.seats.length) continue;
+      _rememberOldMatchId(before.seats[seat].uid, key.substring(colon + 1));
+    }
+  }
+
+  /// The `match_over` answer for an action id of an earlier match.
+  ActionResult _oldMatchResult(String? re, String actionId, int version) =>
+      ActionResult(
+          re: re,
+          actionId: actionId,
+          accepted: false,
+          code: ErrorCode.matchOver,
+          stateVersion: version);
+
   /// The state before / the action of the last accepted game action (used
   /// by the privacy auditor and diagnostics).
   MatchState? lastPrevState;
@@ -926,7 +991,9 @@ class RoomActor implements RoomControl {
           dedupe: [for (final _ in seats) <DedupeEntry>[]],
         ),
         matchNo);
+    final before = _room;
     if (!await _commitLobby(next)) return;
+    _retireMatchIds(before);
     _rejected.clear();
     lastPrevState = null;
     lastAction = null;
@@ -1023,7 +1090,9 @@ class RoomActor implements RoomControl {
           ErrorCode.matchOver, 'No match in progress.');
     }
     final s = _room.seats[seat];
-    if (s.control == SeatControl.human) {
+    if (s.control == SeatControl.human || s.pendingReclaim) {
+      // Already human, or the hand-back is already pending: nothing to
+      // save; just answer.
       out.send(RoomMsg(re: msg.rid, info: roomInfoFor(s.uid)));
       return;
     }
@@ -1165,6 +1234,7 @@ class RoomActor implements RoomControl {
 
     if (_room.status != RoomStatus.playing || m == null) {
       if (human) {
+        _rememberOldMatchId(_room.seats[seat].uid, actionId);
         reply(ActionResult(
             re: re,
             actionId: actionId,
@@ -1192,6 +1262,10 @@ class RoomActor implements RoomControl {
       final cached = _rejected[key];
       if (cached != null) {
         reply(cached.asDuplicate(re: re, stateVersion: curVersion()));
+        return;
+      }
+      if (_isOldMatchId(seat, actionId)) {
+        reply(_oldMatchResult(re, actionId, curVersion()));
         return;
       }
       if (seatInfo.control != SeatControl.human) {
@@ -1294,6 +1368,11 @@ class RoomActor implements RoomControl {
             code: ErrorCode.storageUnavailable,
             stateVersion: curVersion(),
             retryable: true));
+      } else if (source == ActionSource.timeout) {
+        // The turn timer has fired; arm it again (and announce the new
+        // deadline) so the turn cannot hang until something else happens.
+        policy.onAutoMoveFailed();
+        _broadcastState(const []);
       } else {
         _scheduleBot();
       }
@@ -1305,6 +1384,7 @@ class RoomActor implements RoomControl {
     lastAction = action;
     _lastEvents = events;
     if (human) {
+      _rememberMatchId(seat, actionId);
       replyTo?.send(ActionResult(
           re: re,
           actionId: actionId,
