@@ -147,6 +147,7 @@ class RoomSocket {
   final Duration pingInterval;
   final int maxMissedPongs;
   final Duration helloTimeout;
+
   /// Name sent in each `hello` (read at connect time).
   final String Function() displayName;
   final ResumeInfo Function() _resume;

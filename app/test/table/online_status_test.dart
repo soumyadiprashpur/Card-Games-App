@@ -141,6 +141,22 @@ void main() {
       );
     });
 
+    test('the final hand: its result first, then the match result', () {
+      final end = finishedMatch();
+      final m = statusMatch(end);
+      final hand = end.lastHandResult!.handNumber;
+      final first = onlineTableModel(statusState(m));
+      expect(first.matchOver, isTrue);
+      expect(first.awaitingHandAck, isTrue, reason: 'no server pause needed');
+      expect(first.online!.handReady, isNull, reason: 'no Ready n/m');
+      expect(first.legal, isEmpty);
+      final after = onlineTableModel(
+        statusState(m),
+        ackedHand: handKey(m, hand),
+      );
+      expect(after.awaitingHandAck, isFalse);
+    });
+
     test('reconnect attempt, next retry and unreachable pass through', () {
       final at = DateTime(2026, 12, 5, 10);
       final m = onlineTableModel(
@@ -354,6 +370,36 @@ void main() {
       expect(find.text('Attempt 2 · retrying in 4 s'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('reconnect-retry')));
       expect(room.calls, contains('retry'));
+    });
+
+    testWidgets('the final hand result shows before the match result, '
+        'also while reconnecting', (tester) async {
+      final end = finishedMatch();
+      final r = end.lastHandResult!;
+      final room = StatusRoom(
+        statusState(
+          statusMatch(end),
+          connection: net.ConnectionStatus.reconnecting,
+        ),
+      );
+      await openOnlineTable(tester, room, finalHand: true);
+      expect(find.byType(HandResultPanel), findsOneWidget);
+      expect(find.byType(MatchResultPanel), findsNothing);
+      expect(find.text('Hand ${r.handNumber} · final hand'), findsOneWidget);
+      // Bid made / missed and the points.
+      expect(find.textContaining(RegExp(r' (made|missed) \d+: ')), findsOne);
+      expect(find.textContaining('Points: your team'), findsOneWidget);
+      expect(
+        find.text("Continue comes back once you're reconnected."),
+        findsNothing,
+      );
+      final b = buttonLabelled('Continue');
+      expect(enabled(tester, b), isTrue);
+      await tester.tap(b);
+      await tester.pump();
+      expect(find.byType(MatchResultPanel), findsOneWidget);
+      expect(find.byType(HandResultPanel), findsNothing);
+      expect(room.calls, isNot(contains('ackHand')), reason: 'nothing sent');
     });
 
     testWidgets('match result: Rematch 1/3', (tester) async {

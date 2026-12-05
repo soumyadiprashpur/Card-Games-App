@@ -401,6 +401,11 @@ void main() {
       );
       await tester.pump();
       // The last hand's result first, then the match result.
+      expect(
+        find.text('Hand ${end.lastHandResult!.handNumber} · final hand'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('the match'), findsNothing);
       await tester.tap(find.text('Continue'));
       await tester.pump();
       await tester.pump();

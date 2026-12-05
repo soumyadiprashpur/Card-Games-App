@@ -16,6 +16,9 @@ function OQ-Begin {
   $settings = Get-DeviceSettings
   A shell am force-stop $pkg
   $b = @((Backup-AppFile 'match.json'), (Backup-AppFile 'stats.json'))
+  # Whether files/online existed: OQ-End removes the folder if it did not.
+  $onlineDir = $false
+  try { $onlineDir = ((A shell run-as $pkg ls files) -join "`n") -match '(^|\s)online(\s|$)' } catch { $onlineDir = $false }
   foreach ($n in 'identity.json', 'active_room.json') {
     $list = ''
     try { $list = (A shell run-as $pkg ls files) -join "`n"; if ($list -match '(^|\s)online(\s|$)') { $list = (A shell run-as $pkg ls files/online) -join "`n" } else { $list = '' } } catch { $list = '' }
@@ -28,7 +31,8 @@ function OQ-Begin {
       $b += @{ Name = "online/$n"; Exists = $false; Path = $path; Hash = $null }
     }
   }
-  @{ Settings = $settings; Backups = $b } | Export-Clixml $state
+  @{ Settings = $settings; Backups = $b; OnlineDir = $onlineDir } | Export-Clixml $state
+  "files/online exists=$onlineDir"
   $b | ForEach-Object { "$($_.Name) exists=$($_.Exists)" }
   $settings
 }
@@ -53,6 +57,16 @@ function OQ-End {
           "Restore: files/$($b.Name) removed"
         }
       } else { Restore-AppFile $b }
+    } catch { $errs += $_.Exception.Message }
+  }
+  # The app created files/online during the session: remove the folder too.
+  # (An older session file has no OnlineDir: leave the folder alone.)
+  if ($s.ContainsKey('OnlineDir') -and -not $s.OnlineDir) {
+    try {
+      A shell run-as $pkg rm -rf files/online | Out-Null
+      $left = (A shell run-as $pkg ls files) -join "`n"
+      if ($left -match '(^|\s)online(\s|$)') { throw 'files/online still there' }
+      'Restore: files/online removed (it did not exist before)'
     } catch { $errs += $_.Exception.Message }
   }
   if ($errs.Count) { $errs; throw 'OQ-End had errors' }

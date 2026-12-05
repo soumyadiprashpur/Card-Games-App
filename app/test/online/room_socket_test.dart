@@ -92,9 +92,12 @@ void main() {
     const p = BackoffPolicy();
 
     test('0.5 s doubling to a 15 s cap', () {
-      expect([for (var i = 0; i < 8; i++) p.base(i).inMilliseconds], [
-        500, 1000, 2000, 4000, 8000, 15000, 15000, 15000, //
-      ]);
+      expect(
+        [for (var i = 0; i < 8; i++) p.base(i).inMilliseconds],
+        [
+          500, 1000, 2000, 4000, 8000, 15000, 15000, 15000, //
+        ],
+      );
       expect(p.base(1000).inMilliseconds, 15000);
     });
 
@@ -105,7 +108,10 @@ void main() {
         final seen = <int>{};
         for (var i = 0; i < 200; i++) {
           final d = p.delay(a, r).inMilliseconds;
-          expect(d, inInclusiveRange((base * 0.7).floor(), (base * 1.3).ceil()));
+          expect(
+            d,
+            inInclusiveRange((base * 0.7).floor(), (base * 1.3).ceil()),
+          );
           seen.add(d);
         }
         expect(seen.length, greaterThan(10));
@@ -121,10 +127,8 @@ void main() {
     test('hello carries token, version, name and the resume room', () async {
       final s = socketFor(
         server.uri,
-        resume: () => const ResumeInfo(
-          roomId: 'r_aaaaaaaaaaaaaaaaaaaa',
-          lastVersion: 7,
-        ),
+        resume: () =>
+            const ResumeInfo(roomId: 'r_aaaaaaaaaaaaaaaaaaaa', lastVersion: 7),
       );
       final welcome = s.messages.firstWhere((m) => m is WelcomeMsg);
       s.start();
@@ -164,12 +168,15 @@ void main() {
           () => server.connections == 2 && s.status == ConnectionStatus.online,
         );
         expect(s.lastCloseCode, code);
-        expect(statuses, containsAllInOrder([
-          ConnectionStatus.connecting,
-          ConnectionStatus.online,
-          ConnectionStatus.reconnecting,
-          ConnectionStatus.online,
-        ]));
+        expect(
+          statuses,
+          containsAllInOrder([
+            ConnectionStatus.connecting,
+            ConnectionStatus.online,
+            ConnectionStatus.reconnecting,
+            ConnectionStatus.online,
+          ]),
+        );
         expect(server.received.where((m) => m['t'] == 'hello').length, 2);
         expect(s.attempt, 0); // Reset by the welcome.
         await s.dispose();

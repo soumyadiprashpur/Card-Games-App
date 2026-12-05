@@ -281,19 +281,19 @@ void main() {
       _fakeTable(_modelFor(before), _Calls(), holder: holder),
     );
     await tester.pump();
-    ProviderScope.containerOf(
-      tester.element(find.byType(TableScreen)),
-    ).read(holder.notifier).set(
-      _fakeModel(
-        SeatView.presentCompletedTrick(
-          _wireView(before),
-          _wireView(after),
-          PlayedCard(_s, move.card),
-        ),
-        const [],
-        collecting: true,
-      ),
-    );
+    ProviderScope.containerOf(tester.element(find.byType(TableScreen)))
+        .read(holder.notifier)
+        .set(
+          _fakeModel(
+            SeatView.presentCompletedTrick(
+              _wireView(before),
+              _wireView(after),
+              PlayedCard(_s, move.card),
+            ),
+            const [],
+            collecting: true,
+          ),
+        );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(_dump(tester), offline);
@@ -362,11 +362,14 @@ void main() {
       await tester.pump();
       expect(calls.log, ['retry', 'ack']);
 
-      ProviderScope.containerOf(
-        tester.element(find.byType(TableScreen)),
-      ).read(holder.notifier).set(
-        _modelFor(finished, acknowledgedHand: finished.lastHandResult!.handNumber),
-      );
+      ProviderScope.containerOf(tester.element(find.byType(TableScreen)))
+          .read(holder.notifier)
+          .set(
+            _modelFor(
+              finished,
+              acknowledgedHand: finished.lastHandResult!.handNumber,
+            ),
+          );
       await tester.pump();
       calls.log.clear();
       await tester.tap(find.text('Play again'));
@@ -428,10 +431,7 @@ void main() {
       ) async {
         setScreen(tester, size);
         final model = online(
-          labels: const SeatLabels(
-            _s,
-            names: ['Me', 'Priya', 'Rahul', 'Amit'],
-          ),
+          labels: const SeatLabels(_s, names: ['Me', 'Priya', 'Rahul', 'Amit']),
           extras: OnlineExtras(
             connection: ConnectionStatus.reconnecting,
             seats: const [
@@ -454,10 +454,7 @@ void main() {
         expect(find.text(names.name(n)), findsOneWidget);
         // The partner's real name with its role; the bot seat's takeover.
         final partner = Seats.partner(_s);
-        expect(
-          find.byKey(ValueKey('plate-caption-$partner')),
-          findsOneWidget,
-        );
+        expect(find.byKey(ValueKey('plate-caption-$partner')), findsOneWidget);
         expect(find.text('Bot · for ${names.name(2)}'), findsOneWidget);
         expect(find.byKey(const ValueKey('connection-dot')), findsOneWidget);
         expect(

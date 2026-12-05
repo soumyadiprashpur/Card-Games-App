@@ -74,13 +74,21 @@ normally cover this state before `TableScreen` is shown.
 ### Rendering rules the table applies (so sources don't have to)
 
 - The Hand Result panel is shown when `awaitingHandAck && !collecting`. The
-  Match Result panel is shown when `matchOver`.
+  Match Result panel is shown when `matchOver` and no hand result waits.
+  The final hand's result always shows first ("Hand n · final hand"), then
+  the match result: offline because its acknowledgement is saved, online
+  because `awaitingHandAck` stays true at match end until I press Continue
+  (remembered only in `ackedHandProvider`; nothing is sent, and it works
+  while reconnecting).
 - Online extras that the table draws: the reconnect banner ("Reconnecting…
   attempt 3 · retrying in 4 s", ticking; "Can't reach the server" with Retry
-  when `serverUnreachable`), the vote counts above, and the host-change toast
-  (`OnlineTableScope` wraps the table in `HostChangeToast`, which shows
-  `hostChange.message` once and calls `clearHostChange()`; the lobby does
-  the same).
+  when `serverUnreachable`), the vote counts above, and the host-change banner
+  (`OnlineTableScope` wraps the table in `HostChangeToast(banner: true)`,
+  which takes `hostChange.message` once, calls `clearHostChange()` and
+  hands the message down through `HostChangeNotice` for 4 s;
+  `OnlineBannerSlot` draws it as a maroon/gold `HostChangeBanner` above the
+  table, so it never covers the hand or the actions. The lobby shows a
+  themed floating SnackBar instead).
 - Online labels that grow ("Continue · Ready 2/4", "Skipping…", "Rematch
   2/3") scale down on a narrow screen instead of being cut. Offline labels
   and widgets are unchanged.

@@ -8,6 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/online/online_room_controller.dart';
 import 'package:twentynine/src/online/protocol.dart';
 import 'package:twentynine/src/online/room_socket.dart' as net;
+import 'package:twentynine/src/ui/bid_controls.dart';
+import 'package:twentynine/src/ui/hand_view.dart';
+import 'package:twentynine/src/ui/table_actions.dart';
+import 'package:twentynine/src/ui/theme.dart';
 
 import '../friends/friends_support.dart';
 import '../real_fonts.dart';
@@ -170,6 +174,53 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 5));
       }
+    });
+
+    testWidgets('host banner sits above the table at $tag', (tester) async {
+      final room = StatusRoom(
+        statusState(
+          statusMatch(plays),
+          room: room4,
+          hostChange: const HostChange(
+            previousName: 'Venkataraghavan Subramanian',
+            name: 'Bartholomew Fitzgerald',
+            reason: 'disconnected',
+            youAreHost: false,
+          ),
+        ),
+      );
+      await openOnlineTable(tester, room, size: size);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.takeException(), isNull);
+      // A themed banner, not a Material SnackBar.
+      expect(find.byType(SnackBar), findsNothing);
+      final banner = find.byKey(const ValueKey('host-change'));
+      expect(banner, findsOneWidget);
+      final box = tester.widget<Container>(banner).decoration! as BoxDecoration;
+      expect(box.color, Royal.velvetDark);
+      final b = tester.getRect(banner);
+      _expectVisible(tester, banner, size, 'banner at $tag');
+      // It never covers the hand or the action area.
+      final covered = [
+        ...find.byType(HandView).evaluate(),
+        ...find.byType(PlayButtons).evaluate(),
+        ...find.byType(PlayButtonColumn).evaluate(),
+        ...find.byType(BidControls).evaluate(),
+      ];
+      expect(find.byType(HandView), findsWidgets);
+      for (final e in covered) {
+        final r = tester.getRect(find.byElementPredicate((x) => x == e));
+        expect(
+          b.overlaps(r),
+          isFalse,
+          reason: '${e.widget.runtimeType} $r under banner $b at $tag',
+        );
+      }
+      // Gone after the toast time; the table gets its room back.
+      await tester.pump(const Duration(seconds: 5));
+      expect(banner, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('lobby status lines fit at $tag', (tester) async {

@@ -30,6 +30,7 @@ void main() {
       const SetBots(botDifficulty: BotDifficulty.easy),
       const Ready(ready: true),
       const Start(),
+      const Start(botForAbsent: true),
       ActionMsg(
           actionId: '5f0c1a2b-aaaa',
           expectedVersion: 41,

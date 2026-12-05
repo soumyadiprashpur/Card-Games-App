@@ -88,6 +88,12 @@ void main() {
             .copyWith(match: () => _matchOf(finished, you)),
       );
       await tester.pumpAndSettle();
+      // The final hand's result comes first; Continue shows the match result.
+      if (find.byType(HandResultPanel).evaluate().isNotEmpty) {
+        expect(find.textContaining('· final hand'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('hand-continue')));
+        await tester.pumpAndSettle();
+      }
       return h;
     }
 

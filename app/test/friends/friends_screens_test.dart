@@ -62,7 +62,10 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('name-field')), 'R@hul');
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(find.text('Use letters, numbers and spaces only.'), findsOneWidget);
+      expect(
+        find.text('Use letters, numbers and spaces only.'),
+        findsOneWidget,
+      );
 
       await tester.enterText(
         find.byKey(const ValueKey('name-field')),
@@ -160,15 +163,23 @@ void main() {
       final h = FriendsHarness();
       h.fake.roomOnSuccess = roomWith(
         you: 2,
-        seats: [human(0, 'Amit'), emptySeat(1), human(2, 'Rahul'), emptySeat(3)],
+        seats: [
+          human(0, 'Amit'),
+          emptySeat(1),
+          human(2, 'Rahul'),
+          emptySeat(3),
+        ],
       );
       await h.pump(tester);
       await goTo(tester, '/friends');
-      await tester.enterText(find.byKey(const ValueKey('code-field')), '482 913');
+      await tester.enterText(
+        find.byKey(const ValueKey('code-field')),
+        '482 913',
+      );
       await tester.pumpAndSettle();
       expect(h.fake.calls, contains('joinRoom(482913)'));
       expect(locationOf(tester), '/room/482913');
-      expect(find.text('Waiting for Amit to start.'), findsOneWidget);
+      expect(find.text("Tap I'm ready when you're set."), findsOneWidget);
     });
 
     testWidgets('Join errors show under the boxes; the code stays', (
@@ -181,7 +192,10 @@ void main() {
       );
       await h.pump(tester);
       await goTo(tester, '/friends');
-      await tester.enterText(find.byKey(const ValueKey('code-field')), '111222');
+      await tester.enterText(
+        find.byKey(const ValueKey('code-field')),
+        '111222',
+      );
       await tester.pumpAndSettle();
       expect(
         find.text('No room with code 111222. Check the code.'),
@@ -356,11 +370,18 @@ void main() {
     ) async {
       final room = roomWith(
         you: 2,
-        seats: [human(0, 'Amit'), emptySeat(1), human(2, 'Rahul'), emptySeat(3)],
+        seats: [
+          human(0, 'Amit'),
+          emptySeat(1),
+          human(2, 'Rahul'),
+          emptySeat(3),
+        ],
       );
       final h = await openLobby(tester, room);
       expect(find.text('Start match'), findsNothing);
-      expect(find.text('Waiting for Amit to start.'), findsOneWidget);
+      // Not ready yet: prompted to tap Ready (not "Waiting for Amit").
+      expect(find.text("Tap I'm ready when you're set."), findsOneWidget);
+      expect(find.text('Waiting for Amit to start.'), findsNothing);
       await tester.tap(find.text("I'm ready"));
       await tester.pump();
       expect(h.fake.calls, contains('setReady(true)'));
@@ -378,6 +399,98 @@ void main() {
       h.fake.emit(inRoom(roomWith(you: 2, seats: seats)));
       await tester.pump();
       expect(find.text("Ready (tap if you're not)"), findsOneWidget);
+      expect(find.text('Waiting for Amit to start.'), findsOneWidget);
+      expect(find.text("Tap I'm ready when you're set."), findsNothing);
+    });
+
+    testWidgets('guest after a match: prompted to tap Ready for a rematch', (
+      tester,
+    ) async {
+      final room = roomWith(
+        you: 2,
+        matchNo: 1,
+        seats: [human(0, 'Hema'), botSeat(1), human(2, 'Rahul'), botSeat(3)],
+      );
+      await openLobby(tester, room);
+      expect(
+        find.text("Tap Ready for a rematch when you're set."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an offline friend: Start offers a bot in their seat', (
+      tester,
+    ) async {
+      final room = roomWith(
+        matchNo: 1,
+        seats: [
+          human(0, 'Hema'),
+          botSeat(1),
+          human(2, 'Ravi', connected: false),
+          botSeat(3),
+        ],
+      );
+      final h = await openLobby(tester, room);
+      expect(find.text('Reconnecting'), findsOneWidget);
+      expect(
+        find.text('Ravi is offline. You can start with a bot in their seat.'),
+        findsOneWidget,
+      );
+      expect(isEnabled(tester, buttonWith('Start rematch')), isTrue);
+      await tester.tap(find.text('Start rematch'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ravi is offline'), findsOneWidget);
+      expect(
+        find.text(
+          'Start with a bot in their seat? They take it back when they '
+          'reconnect.',
+        ),
+        findsOneWidget,
+      );
+      // Wait: nothing sent.
+      await tester.tap(find.text('Wait'));
+      await tester.pumpAndSettle();
+      expect(h.fake.calls.where((c) => c.startsWith('start')), isEmpty);
+      await tester.tap(find.text('Start rematch'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start with a bot'));
+      await tester.pumpAndSettle();
+      expect(h.fake.calls, contains('start(botForAbsent)'));
+    });
+
+    testWidgets('an offline friend does not excuse a present one who is not '
+        'ready', (tester) async {
+      final room = roomWith(
+        seats: [
+          human(0, 'Hema'),
+          human(1, 'Asha'),
+          human(2, 'Ravi', connected: false),
+          human(3, 'Mitra', ready: true),
+        ],
+      );
+      final h = await openLobby(tester, room);
+      expect(find.text('Waiting for Asha to be ready.'), findsOneWidget);
+      expect(isEnabled(tester, buttonWith('Start match')), isFalse);
+      final seats = [...room.seats]..[1] = human(1, 'Asha', ready: true);
+      h.fake.emit(inRoom(roomWith(seats: seats)));
+      await tester.pump();
+      expect(isEnabled(tester, buttonWith('Start match')), isTrue);
+      await tester.tap(find.text('Start match'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('absent-start')), findsOneWidget);
+    });
+
+    test('absent texts', () {
+      expect(absentTitle(['Ravi', 'Hema']), 'Ravi and Hema are offline');
+      expect(
+        absentQuestion(['Ravi'], 1),
+        'Start with a bot in their seat? They take it back when they '
+        'reconnect. Empty seats will be bots too.',
+      );
+      expect(
+        absentNote(['Ravi', 'Hema']),
+        'Ravi and Hema are offline. You can start with a bot in their seats.',
+      );
     });
 
     testWidgets('invite: Share sends the code text; Copy copies it', (
@@ -440,9 +553,7 @@ void main() {
     testWidgets('the match start opens the table route', (tester) async {
       final h = await openLobby(tester, hostRoom(priyaReady: true));
       h.fake.emit(
-        inRoom(
-          roomWith(seats: hostRoom().seats, status: RoomStatus.playing),
-        ),
+        inRoom(roomWith(seats: hostRoom().seats, status: RoomStatus.playing)),
       );
       await tester.pump();
       await tester.pump();
@@ -462,9 +573,8 @@ void main() {
       ) async {
         final h = await openLobby(tester, hostRoom());
         h.fake.emit(
-          const OnlineRoomState(
-            connection: ConnectionStatus.online,
-          ).copyWith(exit: () => RoomExit(kind, message)),
+          const OnlineRoomState(connection: ConnectionStatus.online)
+              .copyWith(exit: () => RoomExit(kind, message)),
         );
         await tester.pumpAndSettle();
         expect(locationOf(tester), '/friends');

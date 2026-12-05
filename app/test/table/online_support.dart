@@ -183,11 +183,21 @@ MatchState finishedMatch() {
   return s;
 }
 
-/// The online table on [room], as `/room/:code/table` mounts it.
+/// At match end the final hand's result shows first: press its Continue
+/// (when it is up) to get to the match result.
+Future<void> passFinalHand(WidgetTester tester) async {
+  if (find.textContaining('· final hand').evaluate().isEmpty) return;
+  await tester.tap(find.byKey(const ValueKey('hand-continue')));
+  await tester.pump();
+}
+
+/// The online table on [room], as `/room/:code/table` mounts it. At match
+/// end it goes past the final hand's result unless [finalHand].
 Future<void> openOnlineTable(
   WidgetTester tester,
   StatusRoom room, {
   Size size = portrait,
+  bool finalHand = false,
 }) async {
   setScreen(tester, size);
   await tester.pumpWidget(
@@ -203,6 +213,7 @@ Future<void> openOnlineTable(
     ),
   );
   await tester.pump();
+  if (!finalHand) await passFinalHand(tester);
 }
 
 /// The button (of any kind) whose label is [text].

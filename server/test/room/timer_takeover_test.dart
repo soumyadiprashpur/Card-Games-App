@@ -129,6 +129,49 @@ void main() {
       h.expectNoLeaks();
     });
 
+    test('start with botForAbsent: the offline seat starts with the bot, '
+        'connected players must still be ready; reclaim on reconnect',
+        () async {
+      final (h, cs) = await timedRoom(humans: 3, seed: 33, start: false);
+      final a = actorOf(h);
+      final roomId = a.roomId;
+      final u1 = a.room.seatOf('u1')!;
+      final u2 = a.room.seatOf('u2')!;
+      // u2 is offline and not ready; u1 is connected but not ready.
+      await cs[2].send(const Ready(ready: false));
+      await cs[1].send(const Ready(ready: false));
+      await cs[2].session.connectionClosed();
+      await h.idle();
+      await cs[0].send(const Start());
+      expect(lastError(cs[0]).code, ErrorCode.notReady);
+      await cs[0].send(const Start(botForAbsent: true));
+      expect(lastError(cs[0]).code, ErrorCode.notReady,
+          reason: 'u1 is here and not ready');
+      expect(a.room.status, RoomStatus.lobby);
+
+      await cs[1].send(const Ready(ready: true));
+      await cs[0].send(const Start(rid: 'go', botForAbsent: true));
+      final info = lastOf<RoomMsg>(cs[0]).info;
+      expect(info.status, 'playing');
+      expect(info.seats[u2].kind, 'human', reason: 'still their seat');
+      expect(info.seats[u2].control, 'bot');
+      expect(info.seats[u1].control, 'human');
+      expect(a.room.seats[u2].away, isFalse);
+
+      // The bot plays u2's seat.
+      await runUntil(h, () => stateOf(h).stateVersion > 8,
+          only: [cs[0], cs[1]]);
+      final log = await h.store.loadActions(roomId);
+      expect(log.where((e) => e.seat == u2 && e.source == 'bot'), isNotEmpty);
+
+      // u2 comes back: the seat returns at a trick boundary.
+      final back = await reconnect(h, 'u2', roomId);
+      await runUntil(h, () => a.room.seats[u2].control == SeatControl.human,
+          only: [cs[0], cs[1], back]);
+      expect(stateOf(h).currentTrick, isEmpty, reason: 'at a boundary');
+      h.expectNoLeaks();
+    });
+
     test('reconnect within grace: control never lost', () async {
       final (h, cs) = await timedRoom(seed: 32);
       final a = actorOf(h);

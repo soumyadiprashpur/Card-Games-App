@@ -116,7 +116,7 @@ sealed class ClientMessage {
         botDifficulty: BotDifficulty.fromWire(j['botDifficulty']),
       ),
       'ready' => ReadyMsg(rid: rid, ready: j['ready'] as bool),
-      'start' => StartMsg(rid: rid),
+      'start' => StartMsg(rid: rid, botForAbsent: j['botForAbsent'] == true),
       'action' => ActionMsg(
         rid: rid,
         actionId: j['actionId'] as String,
@@ -262,13 +262,19 @@ class ReadyMsg extends ClientMessage {
 }
 
 class StartMsg extends ClientMessage {
-  const StartMsg({super.rid});
+  const StartMsg({super.rid, this.botForAbsent = false});
+
+  /// Start even though seated friends are offline: a bot plays each
+  /// offline seat until that player reconnects (it stays theirs).
+  final bool botForAbsent;
   @override
   String get t => 'start';
   @override
-  StartMsg withRid(String rid) => StartMsg(rid: rid);
+  StartMsg withRid(String rid) =>
+      StartMsg(rid: rid, botForAbsent: botForAbsent);
   @override
-  Map<String, Object?> body() => const {};
+  Map<String, Object?> body() =>
+      botForAbsent ? const {'botForAbsent': true} : const {};
 }
 
 /// A game move. There is deliberately no seat: the server takes it from the
@@ -306,7 +312,8 @@ class HandAckMsg extends ClientMessage {
   @override
   String get t => 'handAck';
   @override
-  HandAckMsg withRid(String rid) => HandAckMsg(rid: rid, handNumber: handNumber);
+  HandAckMsg withRid(String rid) =>
+      HandAckMsg(rid: rid, handNumber: handNumber);
   @override
   Map<String, Object?> body() => {'handNumber': handNumber};
 }
@@ -645,7 +652,9 @@ class RoomSnapshot {
       youPlayerId: you['playerId'] as String?,
       youSeat: you['seat'] as int?,
       seats: [for (final s in _objs(j['seats'])) RoomSeat.fromJson(s)],
-      teamWins: [for (final w in (j['teamWins'] as List? ?? const [])) w as int],
+      teamWins: [
+        for (final w in (j['teamWins'] as List? ?? const [])) w as int,
+      ],
       matchNo: j['matchNo'] as int? ?? 0,
       expiresAt: j['expiresAt'] as int?,
       idleClosesAt: j['idleClosesAt'] as int?,

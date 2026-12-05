@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart' hide Card;
 
 import '../table/table_source.dart';
 import 'countdown.dart';
+import 'friends/host_change_toast.dart';
 import 'table_ctx.dart';
 import 'theme.dart';
 
@@ -12,8 +13,8 @@ import 'theme.dart';
 const backOnlineFlash = Duration(milliseconds: 1500);
 
 /// The one banner in the slot above the online table (app.md §3.5, §7),
-/// by priority: reconnecting > an error > not connected > a bot playing
-/// for me ("I'm back") > "Back online". [errorBanner] draws the error
+/// by priority: reconnecting > an error > not connected > a host change
+/// (for a few seconds) > a bot playing for me ("I'm back") > "Back online". [errorBanner] draws the error
 /// (the table's cream `ErrorBanner`).
 class OnlineBannerSlot extends StatefulWidget {
   const OnlineBannerSlot({
@@ -86,6 +87,8 @@ class _OnlineBannerSlotState extends State<OnlineBannerSlot> {
     if (online.connection == ConnectionStatus.offline) {
       return const ReconnectBanner(offline: true);
     }
+    final hostChange = HostChangeNotice.of(context);
+    if (hostChange != null) return HostChangeBanner(message: hostChange);
     if (view != null && online.seat(view.seat).botControlled) {
       return const TakeoverBanner();
     }

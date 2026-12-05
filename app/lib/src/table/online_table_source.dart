@@ -176,11 +176,17 @@ VoteCount? handReady(OnlineRoomState s, {String? ackedHand}) {
 /// others", only with a server that reports `handAck`). It closes when the
 /// pause ends (everyone is ready, or time ran out); with an older server,
 /// as soon as I acknowledge.
+///
+/// The final hand of a match has no server pause: its result shows first
+/// (as offline) until I press Continue, which is only remembered locally
+/// ([ackedHand]); then the match result shows.
 bool awaitingHandAck(OnlineRoomState s, {String? ackedHand}) {
   final m = s.match;
-  if (m == null || m.pauseUntil == null || m.matchOver) return false;
+  if (m == null) return false;
   final r = m.view.lastHandResult;
   if (r == null) return false;
+  if (m.matchOver) return ackedHand != handKey(m, r.handNumber);
+  if (m.pauseUntil == null) return false;
   if (s.handToAck != null) return true;
   final a = s.handAck;
   if (a == null || a.hand != r.handNumber) return false;
@@ -289,6 +295,8 @@ class OnlineMatchCommands
     final m = s.match;
     final hand = s.handToAck ?? m?.view.lastHandResult?.handNumber;
     if (m != null && hand != null) onHandAcked?.call(handKey(m, hand));
+    // The final hand has no server pause: Continue is only remembered here.
+    if (m != null && m.matchOver) return;
     _controller().ackHand();
   }
 
@@ -436,6 +444,7 @@ class _OnlineTableScopeState extends ConsumerState<OnlineTableScope> {
       }
     });
     return HostChangeToast(
+      banner: true,
       child: ProviderScope(
         overrides: [
           tableModelProvider.overrideWith(

@@ -140,7 +140,10 @@ class HandResultPanel extends ConsumerWidget {
     // Online, a bot may be playing my seat: Continue only acknowledges the
     // result, so it stays available (and says why the table is busy).
     final botForMe = model.online?.seat(h).botControlled ?? false;
-    final canContinue = !busy || botForMe;
+    // The final hand: Continue only moves on to the match result (online it
+    // is not sent anywhere), so it works even while reconnecting.
+    final last = view.phase == Phase.matchEnd;
+    final canContinue = !busy || botForMe || (last && model.online != null);
     final link = model.online?.connection;
     final linkDown =
         link == ConnectionStatus.reconnecting ||
@@ -176,7 +179,8 @@ class HandResultPanel extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Hand ${r.handNumber}',
+            last ? 'Hand ${r.handNumber} · final hand' : 'Hand ${r.handNumber}',
+            key: const ValueKey('hand-result-number'),
             style: const TextStyle(color: Royal.textMuted, fontSize: 12),
           ),
           Text(title, style: Royal.title(22)),
@@ -199,7 +203,7 @@ class HandResultPanel extends ConsumerWidget {
             ),
           for (final l in lines)
             Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(l)),
-          if (botForMe)
+          if (botForMe && !last)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
@@ -209,7 +213,7 @@ class HandResultPanel extends ConsumerWidget {
                 style: TextStyle(color: Royal.textMuted, fontSize: 13),
               ),
             )
-          else if (busy && linkDown)
+          else if (busy && linkDown && !last)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(

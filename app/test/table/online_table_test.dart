@@ -23,6 +23,7 @@ import 'package:twentynine/src/ui/theme.dart';
 
 import '../test_helpers.dart';
 import '../ui_states.dart';
+import 'online_support.dart' show passFinalHand;
 
 const _s = Seats.south;
 
@@ -338,10 +339,15 @@ Widget _routedTable(FakeRoom room) => ProviderScope(
   ),
 );
 
-Future<FakeRoom> _open(WidgetTester tester, OnlineRoomState s) async {
+Future<FakeRoom> _open(
+  WidgetTester tester,
+  OnlineRoomState s, {
+  bool finalHand = false,
+}) async {
   final room = FakeRoom(s);
   await tester.pumpWidget(_table(room));
   await tester.pump();
+  if (!finalHand) await passFinalHand(tester);
   return room;
 }
 
@@ -660,6 +666,7 @@ void main() {
       final room = FakeRoom(_state(_finishedMatch()));
       await tester.pumpWidget(_routedTable(room));
       await tester.pump();
+      await passFinalHand(tester);
       expect(find.text('Play again'), findsNothing);
       await tester.tap(find.text('Rematch'));
       await tester.pump();
@@ -1339,6 +1346,7 @@ void main() {
         );
       },
       'match result': () => _state(_finishedMatch(), names: longNames),
+      'final hand result': () => _state(_finishedMatch(), names: longNames),
     };
     for (final size in [
       portrait,
@@ -1352,7 +1360,11 @@ void main() {
           tester,
         ) async {
           setScreen(tester, size);
-          await _open(tester, e.value());
+          await _open(
+            tester,
+            e.value(),
+            finalHand: e.key == 'final hand result',
+          );
           await tester.pump(const Duration(milliseconds: 100));
           expect(tester.takeException(), isNull);
           expect(find.byType(TableScreen), findsOneWidget);

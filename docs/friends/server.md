@@ -200,7 +200,7 @@ Lobby commands (`sit`, `swap`, `start`, …) go through the same mailbox and are
 | `kick` | `playerId:string` | Lobby, host (not themselves) | `room` broadcast; the kicked client gets `kicked` |
 | `setBots` | `botDifficulty` | Lobby, host | `room` broadcast |
 | `ready` | `ready:bool` | Lobby (also used as the post-match rematch vote) | `room` broadcast |
-| `start` | (none) | Lobby, host | `room` + `state` broadcast |
+| `start` | `botForAbsent?:bool` (optional). With `true`, offline seated friends don't block the start: a bot plays each such seat and the friend takes it back at the next trick boundary after reconnecting. A connected friend who isn't ready still blocks. | Lobby, host | `room` + `state` broadcast |
 | `action` | `actionId:string` (UUID v4, at most 64 chars), `expectedVersion:int`, `move:Move JSON` (engine `Move.toJson`, e.g. `{"type":"playCard","card":"JH"}`) | Playing, your turn, your seat human-controlled | `actionResult` (+ `state` broadcast if accepted) |
 | `handAck` | `handNumber:int` | Playing, after a hand ends | none (ends the hand pause early) |
 | `reclaimSeat` | (none) | Playing, your seat is bot-controlled because of a timeout or disconnect (not `leftMatch`) | `room` broadcast; control returns at the trick boundary |

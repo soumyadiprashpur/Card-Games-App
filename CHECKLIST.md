@@ -2,11 +2,10 @@
 
 Tracks progress against [PLAN.md](PLAN.md). Tick an item (`[x]`) when it's done and verified.
 
-**Status (2026-12-04):**
-- **Plan v3 is verified on the emulator:** the table is clearer, the TRUMP card shows "Only you know" / "Revealed to all", and the difficulties are Easy/Hard with a strong HardBot.
-- **Tests:** engine 87, app 146.
-- **In progress:** a few last small-screen refixes.
-- **Waiting on you:** the play-with-friends plan (`docs/PLAN-friends.md`) is ready for your review.
+**Status (2026-12-05):**
+- **Plan v3 is verified on the emulator.**
+- **Play with friends works end to end on the emulator** against the local server. Tests: engine 92, server 197, app 541.
+- **Waiting on you:** the Oracle VM (`docs/friends/oracle-setup.md`), the final app ID (needed for Firebase sign-in), and the choice of what the app shows when it opens during an online game.
 
 (Earlier, 2026-12-03: rules v2.0 and the royal maroon & gold redesign were done.) Milestone 2 (offline APK) is nearly done: still open are a full airplane-mode match and sharing the APK with testers. Still waiting on you: the final application ID and rules sign-off by your players.
 
@@ -129,15 +128,18 @@ See [the v3 acceptance checks](docs/PLAN-v3-ui-bots.md#f-verification-checklist)
 - [ ] Crashlytics and Analytics
 
 ## Milestone 5: Private rooms (online)
-- [ ] Dart game server (`server/`) built on engine_29
-- [ ] 6-digit room codes with invites through Android share
-- [ ] Server sends each player only their `SeatView`, legal actions and `stateVersion`
-- [ ] Each move committed in one atomic step (state + version + duplicate check)
-- [ ] Repeated moves return the original result; out-of-date moves are rejected
-- [ ] Reconnect, bot takeover, seat reclaim
-- [ ] Deployed on Cloud Run with automatic reconnect
-- [ ] Tests: player move and bot timeout at the same time, identical retry, privacy check
-- [ ] Four-client tests (disconnect/reconnect, duplicate sends, bot takeover and reclaim) repeated on Cloud Run with forced socket drops
+Hosting changed to an Oracle Always Free VM with SQLite (see `docs/PLAN-friends.md` §0).
+- [x] Dart game server (`server/`) built on engine_29
+- [x] 6-digit room codes with share text (App Links still to do, once there's a domain)
+- [x] Server sends each player only their `SeatView`, legal actions and `stateVersion`
+- [x] Each move committed in one atomic step (state + version + duplicate check), saved in SQLite
+- [x] Repeated moves return the original result; out-of-date moves are rejected
+- [x] Reconnect, bot takeover, seat reclaim, host migration, online Skip votes, rematch with a bot for an offline friend
+- [x] App: friends hub, lobby, online table, banners; verified on the emulator (`docs/audit/online-e2e.md`)
+- [x] Tests: player move and bot timeout at the same time, identical retry, privacy check
+- [ ] Deployed on the Oracle VM (Caddy + wss) with automatic reconnect: **waiting for your VM**
+- [ ] Firebase guest sign-in (dev sign-in for now): **waiting for the app ID**
+- [ ] Four-client tests repeated on the deployed server with forced socket drops
 
 ## Milestone 6: Social + matchmaking
 - [ ] Friends and invites (FCM)

@@ -150,6 +150,12 @@ Tests:
   `LIMIT_LOOPBACK=1` / `NetLimits.limitLoopbackInDev` turns them back on.
   Per-uid and per-connection limits always apply.
 
+- `start{botForAbsent: true}`: the host starts although seated humans are
+  offline. Each offline human keeps the seat, which starts bot-controlled
+  (`control: bot`, not `away`); `TimerPolicy` hands it back at a trick
+  boundary once they reconnect. Connected humans must still be ready
+  (`not_ready` otherwise). Without the flag, an offline human still blocks.
+
 - `room.expiresAt` (created + `roomMaxAge`) and `room.idleClosesAt` (post-match
   lobby only: last commit + `postMatchIdleClose`), server epoch ms.
 - `state.turnLimitMs`: the full turn length, set exactly when `turnDeadline`

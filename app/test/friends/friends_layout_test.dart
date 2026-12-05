@@ -2,6 +2,7 @@
 // overflows and the main buttons are on screen without scrolling. Also the
 // rule that moves the room screens between the lobby and the table.
 import 'package:engine_29/engine_29.dart' hide Card;
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:twentynine/src/online/online_room_controller.dart';
@@ -9,6 +10,7 @@ import 'package:twentynine/src/online/online_store.dart';
 import 'package:twentynine/src/online/protocol.dart';
 import 'package:twentynine/src/online/room_socket.dart';
 import 'package:twentynine/src/table/online_table_source.dart' show matchKey;
+import 'package:twentynine/src/ui/friends/lobby_screen.dart';
 import 'package:twentynine/src/ui/friends/room_guard.dart';
 
 import '../real_fonts.dart';
@@ -42,6 +44,16 @@ void expectOnScreen(WidgetTester tester, Finder f, String why) {
   expect(r.bottom, lessThanOrEqualTo(screen.height + 0.01), reason: why);
   expect(r.right, lessThanOrEqualTo(screen.width + 0.01), reason: why);
 }
+
+/// Texts under [within] that are cut short (ellipsis or lost lines).
+List<String> cutTexts(WidgetTester tester, {required Finder within}) => [
+  for (final e
+      in find
+          .descendant(of: within, matching: find.byType(RichText))
+          .evaluate())
+    if ((e.renderObject! as RenderParagraph).didExceedMaxLines)
+      (e.widget as RichText).text.toPlainText(),
+];
 
 void main() {
   setUpAll(() async {
@@ -137,7 +149,34 @@ void main() {
       for (final label in ['Start rematch', 'Leave room', 'Easy', 'Hard']) {
         expectOnScreen(tester, find.text(label), '$label at $size');
       }
-      expect(find.text('Reconnecting · Not ready'), findsOneWidget);
+      expect(find.text('Reconnecting'), findsOneWidget);
+      // No seat text is cut ("Reconnecting · Not re…" was): the status
+      // wraps; names too in portrait.
+      final cut = cutTexts(
+        tester,
+        within: find.byWidgetPredicate((w) => w is LobbySeatPlate),
+      );
+      expect(cut.where((t) => t.contains('·')), isEmpty, reason: '$size');
+
+      // Offline and ready: still just "Reconnecting".
+      final seats = [...longNames.seats]
+        ..[3] = human(3, 'Mmmmmmmmmmmmmmmm', connected: false, ready: true);
+      h.fake.emit(
+        inRoom(roomWith(seats: seats, matchNo: 2, teamWins: const [1, 1])),
+      );
+      await tester.pump();
+      expect(find.text('Reconnecting'), findsOneWidget);
+      expect(
+        cutTexts(
+          tester,
+          within: find.byWidgetPredicate((w) => w is LobbySeatPlate),
+        ).where((t) => t.contains('Reconnecting')),
+        isEmpty,
+        reason: '$size',
+      );
+      for (final label in ['Start rematch', 'Leave room']) {
+        expectOnScreen(tester, find.text(label), '$label at $size');
+      }
       expect(tester.takeException(), isNull);
     });
 

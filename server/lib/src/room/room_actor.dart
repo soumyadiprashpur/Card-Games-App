@@ -839,17 +839,22 @@ class RoomActor implements RoomControl {
   Future<void> _start(String uid, Start msg, Outbox out) async {
     _requireLobby();
     _requireHost(uid);
+    // Offline humans block the start unless the host asked for a bot in
+    // their seats (`botForAbsent`); connected humans must be ready.
+    final absent = <int>{};
     for (var i = 0; i < 4; i++) {
       final s = _room.seats[i];
       if (!s.isHuman || s.uid == uid) continue;
-      if (!s.ready || !isConnected(i)) {
+      if (!isConnected(i) && msg.botForAbsent) {
+        absent.add(i);
+      } else if (!s.ready || !isConnected(i)) {
         throw const ProtocolException(
             ErrorCode.notReady, 'Every player must be ready and connected.');
       }
     }
     var playerNo = _room.nextPlayerNo;
     final seats = <Seat>[
-      for (final s in _room.seats)
+      for (final (i, s) in _room.seats.indexed)
         if (s.isEmpty)
           Seat(
             kind: SeatKind.bot,
@@ -861,8 +866,10 @@ class RoomActor implements RoomControl {
         else if (s.isBot)
           s
         else
+          // An absent player's seat starts with the bot; it is handed back
+          // automatically when they reconnect (timer policy reclaim).
           s.copyWith(
-              control: SeatControl.human,
+              control: absent.contains(i) ? SeatControl.bot : SeatControl.human,
               away: false,
               timeouts: 0,
               pendingReclaim: false),

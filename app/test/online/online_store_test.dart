@@ -89,22 +89,24 @@ void main() {
     expect(suggestedDisplayName('abc'), suggestedDisplayName('abc'));
   });
 
-  test('identityProvider creates and keeps a uid; names are validated',
-      () async {
-    final store = MemoryOnlineStore();
-    final c = ProviderContainer(
-      overrides: [onlineStoreProvider.overrideWithValue(store)],
-    );
-    addTearDown(c.dispose);
-    final id = await c.read(identityProvider.future);
-    expect(store.identity?.uid, id.uid);
-    expect(id.displayName, isNull);
-    final ctrl = c.read(identityProvider.notifier);
-    expect(await ctrl.setDisplayName(' '), isNotNull);
-    expect(await ctrl.setDisplayName('  Rahul '), isNull);
-    expect(c.read(identityProvider).value!.displayName, 'Rahul');
-    expect(store.identity!.displayName, 'Rahul');
-    expect(store.identity!.uid, id.uid);
-    expect(await c.read(tokenSourceProvider).token(), 'dev:${id.uid}');
-  });
+  test(
+    'identityProvider creates and keeps a uid; names are validated',
+    () async {
+      final store = MemoryOnlineStore();
+      final c = ProviderContainer(
+        overrides: [onlineStoreProvider.overrideWithValue(store)],
+      );
+      addTearDown(c.dispose);
+      final id = await c.read(identityProvider.future);
+      expect(store.identity?.uid, id.uid);
+      expect(id.displayName, isNull);
+      final ctrl = c.read(identityProvider.notifier);
+      expect(await ctrl.setDisplayName(' '), isNotNull);
+      expect(await ctrl.setDisplayName('  Rahul '), isNull);
+      expect(c.read(identityProvider).value!.displayName, 'Rahul');
+      expect(store.identity!.displayName, 'Rahul');
+      expect(store.identity!.uid, id.uid);
+      expect(await c.read(tokenSourceProvider).token(), 'dev:${id.uid}');
+    },
+  );
 }

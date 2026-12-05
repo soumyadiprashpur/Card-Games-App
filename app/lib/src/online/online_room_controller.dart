@@ -141,7 +141,14 @@ class OnlineMatch {
 }
 
 /// Why the client is no longer in a room (the UI navigates on it).
-enum RoomExitKind { left, kicked, closed, replaced, upgradeRequired, authFailed }
+enum RoomExitKind {
+  left,
+  kicked,
+  closed,
+  replaced,
+  upgradeRequired,
+  authFailed,
+}
 
 class RoomExit {
   const RoomExit(this.kind, this.message);
@@ -528,9 +535,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     }
     try {
       final s = await _socket.statusChanges
-          .firstWhere(
-            (s) => s == ConnectionStatus.online || s.isTerminal,
-          )
+          .firstWhere((s) => s == ConnectionStatus.online || s.isTerminal)
           .timeout(_t.connectTimeout);
       return s == ConnectionStatus.online ? null : _terminalText(s);
     } on TimeoutException {
@@ -564,7 +569,10 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     }
     final err = await _waitOnline();
     if (err != null) return err;
-    return _request(JoinRoomMsg(code: c, seat: seat), roomCode: c);
+    return _request(
+      JoinRoomMsg(code: c, seat: seat),
+      roomCode: c,
+    );
   }
 
   Future<String?> sit(int seat) => _request(SitMsg(seat: seat));
@@ -580,7 +588,12 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
   Future<String?> setBots(BotDifficulty d) =>
       _request(SetBotsMsg(botDifficulty: d));
   Future<String?> setReady(bool ready) => _request(ReadyMsg(ready: ready));
-  Future<String?> start() => _request(const StartMsg());
+
+  /// Host only: start the match. [botForAbsent]: start even though some seated friends are offline; a
+  /// bot plays each offline seat until its player reconnects. Connected
+  /// players must still be ready.
+  Future<String?> start({bool botForAbsent = false}) =>
+      _request(StartMsg(botForAbsent: botForAbsent));
 
   /// Post-match rematch vote (`ready{true}` in the post-match lobby).
   Future<String?> rematch() => setReady(true);
@@ -682,17 +695,17 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     final c = Completer<String?>();
     _requests[rid] = c;
     _set(state.copyWith(requestsInFlight: _requests.length));
-    return c.future
-        .timeout(_t.requestTimeout, onTimeout: () => _noAnswer)
-        .then((err) {
-          _requests.remove(rid);
-          _set(state.copyWith(requestsInFlight: _requests.length));
-          return err == null
-              ? null
-              : (roomCode != null && err == friendlyError(ErrorCode.roomNotFound)
-                    ? friendlyError(ErrorCode.roomNotFound, roomCode: roomCode)
-                    : err);
-        });
+    return c.future.timeout(_t.requestTimeout, onTimeout: () => _noAnswer).then(
+      (err) {
+        _requests.remove(rid);
+        _set(state.copyWith(requestsInFlight: _requests.length));
+        return err == null
+            ? null
+            : (roomCode != null && err == friendlyError(ErrorCode.roomNotFound)
+                  ? friendlyError(ErrorCode.roomNotFound, roomCode: roomCode)
+                  : err);
+      },
+    );
   }
 
   void _completeRequest(String? re, String? error) {
@@ -761,11 +774,8 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
         connection: s,
         reconnectAttempt: _socket.attempt,
         rtt: _socket.rtt,
-        nextRetryAt: s == ConnectionStatus.reconnecting
-            ? null
-            : () => null,
-        serverUnreachable:
-            s != ConnectionStatus.online && _socket.unreachable,
+        nextRetryAt: s == ConnectionStatus.reconnecting ? null : () => null,
+        serverUnreachable: s != ConnectionStatus.online && _socket.unreachable,
       ),
     );
     if (s != ConnectionStatus.online) {
@@ -916,13 +926,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
   void _onRoom(RoomSnapshot r) {
     final prev = state.room;
     _resumeRoomId = r.roomId;
-    _set(
-      state.copyWith(
-        room: () => r,
-        resuming: false,
-        exit: () => null,
-      ),
-    );
+    _set(state.copyWith(room: () => r, resuming: false, exit: () => null));
     if (r.status == RoomStatus.closed) {
       _exitRoom(RoomExit(RoomExitKind.closed, friendlyRoomClosed('closed')));
       return;
@@ -1028,9 +1032,7 @@ class OnlineRoomController extends Notifier<OnlineRoomState> {
     if (e.re == helloRid) {
       if (e.code == ErrorCode.roomNotFound) {
         // The saved room is gone.
-        _exitRoom(
-          RoomExit(RoomExitKind.closed, friendlyRoomClosed('gone')),
-        );
+        _exitRoom(RoomExit(RoomExitKind.closed, friendlyRoomClosed('gone')));
       }
       return;
     }

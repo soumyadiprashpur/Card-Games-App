@@ -141,7 +141,10 @@ void main() {
     final guest = client('guest2', name: 'Priya');
     final code = await createRoom(host);
     expect(await guest.ctrl.connect(), isNull);
-    expect(await guest.ctrl.joinRoom('${code.substring(0, 3)} ${code.substring(3)}'), isNull);
+    expect(
+      await guest.ctrl.joinRoom('${code.substring(0, 3)} ${code.substring(3)}'),
+      isNull,
+    );
     final gs = guest.state;
     final guestSeat = gs.mySeat!;
     expect(gs.isHost, isFalse);
@@ -150,10 +153,7 @@ void main() {
     await host.until((s) => s.names[guestSeat] == 'Priya');
 
     // The host cannot start until the guest is ready.
-    expect(
-      await host.ctrl.start(),
-      friendlyError(ErrorCode.notReady),
-    );
+    expect(await host.ctrl.start(), friendlyError(ErrorCode.notReady));
     expect(await guest.ctrl.start(), friendlyError(ErrorCode.notHost));
     expect(await guest.ctrl.setReady(true), isNull);
     await host.until((s) => s.room!.seats[guestSeat].ready);
@@ -163,8 +163,10 @@ void main() {
       host.autoplay(stop: isMatchOver),
       guest.autoplay(stop: isMatchOver),
     ]);
-    expect(host.state.match!.view.winnerTeam,
-        guest.state.match!.view.winnerTeam);
+    expect(
+      host.state.match!.view.winnerTeam,
+      guest.state.match!.view.winnerTeam,
+    );
     expectPrivate(host, 0);
     expectPrivate(guest, guestSeat);
   });
@@ -234,42 +236,47 @@ void main() {
     }
   }
 
-  test('a lost send is resent with the same actionId after the timeout',
-      () async {
-    final host = await startedSolo('resend1');
-    final s = await myTurn(host);
-    // The turn ring gets its full length with the deadline.
-    expect(s.turnDeadlineLocal, isNotNull);
-    expect(s.turnLimit, isNotNull);
-    expect(s.turnLimit!.inSeconds, inInclusiveRange(30, 45));
-    final sentIds = <String>[];
-    var dropped = false;
-    host.socket.debugOutbound = (m) {
-      if (m is ActionMsg) {
-        sentIds.add(m.actionId);
-        if (!dropped) {
-          dropped = true;
-          return null; // Lost on the way.
+  test(
+    'a lost send is resent with the same actionId after the timeout',
+    () async {
+      final host = await startedSolo('resend1');
+      final s = await myTurn(host);
+      // The turn ring gets its full length with the deadline.
+      expect(s.turnDeadlineLocal, isNotNull);
+      expect(s.turnLimit, isNotNull);
+      expect(s.turnLimit!.inSeconds, inInclusiveRange(30, 45));
+      final sentIds = <String>[];
+      var dropped = false;
+      host.socket.debugOutbound = (m) {
+        if (m is ActionMsg) {
+          sentIds.add(m.actionId);
+          if (!dropped) {
+            dropped = true;
+            return null; // Lost on the way.
+          }
         }
-      }
-      return m;
-    };
-    final move = s.legal.first;
-    final played = host.ctrl.play(move);
-    expect(host.state.pending, isNotNull);
-    expect(host.state.inputLocked, isTrue);
-    expect(host.state.legal, isEmpty);
-    expect(await played, isNull);
-    // Input stays locked until the new state arrives.
-    await host.until((s) => s.pending == null);
-    expect(sentIds.length, greaterThanOrEqualTo(2));
-    expect(sentIds.toSet().length, 1);
-    final results = resultsFor('resend1', sentIds.first).toList();
-    expect(results.where((r) => r.accepted && !r.duplicate).length, 1);
-    expect(results.every((r) => r.accepted), isTrue);
-    expect(host.state.pending, isNull);
-    expect(host.state.match!.stateVersion, greaterThan(s.match!.stateVersion));
-  });
+        return m;
+      };
+      final move = s.legal.first;
+      final played = host.ctrl.play(move);
+      expect(host.state.pending, isNotNull);
+      expect(host.state.inputLocked, isTrue);
+      expect(host.state.legal, isEmpty);
+      expect(await played, isNull);
+      // Input stays locked until the new state arrives.
+      await host.until((s) => s.pending == null);
+      expect(sentIds.length, greaterThanOrEqualTo(2));
+      expect(sentIds.toSet().length, 1);
+      final results = resultsFor('resend1', sentIds.first).toList();
+      expect(results.where((r) => r.accepted && !r.duplicate).length, 1);
+      expect(results.every((r) => r.accepted), isTrue);
+      expect(host.state.pending, isNull);
+      expect(
+        host.state.match!.stateVersion,
+        greaterThan(s.match!.stateVersion),
+      );
+    },
+  );
 
   test('reconnect resends the pending move once; the server never applies '
       'it twice', () async {
@@ -322,34 +329,36 @@ void main() {
     expectPrivate(host, 0);
   });
 
-  test('a stale version is answered with "The table changed. Try again"',
-      () async {
-    final host = await startedSolo('stale1');
-    final s = await myTurn(host);
-    var once = false;
-    host.socket.debugOutbound = (m) {
-      if (m is ActionMsg && !once) {
-        once = true;
-        return ActionMsg(
-          actionId: m.actionId,
-          expectedVersion: m.expectedVersion - 1,
-          move: m.move,
-          rid: m.rid,
-        );
-      }
-      return m;
-    };
-    final text = await host.ctrl.play(s.legal.first);
-    expect(text, 'The table changed. Try again.');
-    expect(host.state.notice, 'The table changed. Try again.');
-    expect(host.state.pending, isNull);
-    // Still my turn after the resync; the retry goes through.
-    final again = await myTurn(host);
-    expect(again.match!.stateVersion, s.match!.stateVersion);
-    expect(await host.ctrl.play(again.legal.first), isNull);
-    host.ctrl.clearNotice();
-    expect(host.state.notice, isNull);
-  });
+  test(
+    'a stale version is answered with "The table changed. Try again"',
+    () async {
+      final host = await startedSolo('stale1');
+      final s = await myTurn(host);
+      var once = false;
+      host.socket.debugOutbound = (m) {
+        if (m is ActionMsg && !once) {
+          once = true;
+          return ActionMsg(
+            actionId: m.actionId,
+            expectedVersion: m.expectedVersion - 1,
+            move: m.move,
+            rid: m.rid,
+          );
+        }
+        return m;
+      };
+      final text = await host.ctrl.play(s.legal.first);
+      expect(text, 'The table changed. Try again.');
+      expect(host.state.notice, 'The table changed. Try again.');
+      expect(host.state.pending, isNull);
+      // Still my turn after the resync; the retry goes through.
+      final again = await myTurn(host);
+      expect(again.match!.stateVersion, s.match!.stateVersion);
+      expect(await host.ctrl.play(again.legal.first), isNull);
+      host.ctrl.clearNotice();
+      expect(host.state.notice, isNull);
+    },
+  );
 
   test('server restart (close 1012) then resume and finish', () async {
     final host = await startedSolo('restart1');
@@ -358,7 +367,8 @@ void main() {
     final v = host.state.match!.stateVersion;
     await server.restart(retryAfterMs: 50);
     await host.until(
-      (s) => s.connection == ConnectionStatus.online &&
+      (s) =>
+          s.connection == ConnectionStatus.online &&
           host.socket.lastCloseCode == ServerCloseCodes.restart &&
           (s.match?.stateVersion ?? -1) >= v,
       what: 'resumed after restart',
@@ -406,24 +416,29 @@ void main() {
     expect(s.room!.roomId, roomId);
   });
 
-  test('opening the room on a second device replaces the first (4002)',
-      () async {
-    final a = client('dup1');
-    await createRoom(a);
-    final b = client('dup1', store: MemoryOnlineStore(
-      identity: const OnlineIdentity(uid: 'dup1', displayName: 'Again'),
-      activeRoom: a.store.activeRoom,
-    ));
-    expect(await b.ctrl.connect(), isNull);
-    await b.until((s) => s.room != null);
-    final as = await a.until((s) => s.exit != null, what: 'replaced');
-    expect(as.exit!.kind, RoomExitKind.replaced);
-    expect(a.state.connection, ConnectionStatus.replaced);
-    // No reconnect loop on the replaced device.
-    final n = a.socket.connectCount;
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(a.socket.connectCount, n);
-  });
+  test(
+    'opening the room on a second device replaces the first (4002)',
+    () async {
+      final a = client('dup1');
+      await createRoom(a);
+      final b = client(
+        'dup1',
+        store: MemoryOnlineStore(
+          identity: const OnlineIdentity(uid: 'dup1', displayName: 'Again'),
+          activeRoom: a.store.activeRoom,
+        ),
+      );
+      expect(await b.ctrl.connect(), isNull);
+      await b.until((s) => s.room != null);
+      final as = await a.until((s) => s.exit != null, what: 'replaced');
+      expect(as.exit!.kind, RoomExitKind.replaced);
+      expect(a.state.connection, ConnectionStatus.replaced);
+      // No reconnect loop on the replaced device.
+      final n = a.socket.connectCount;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(a.socket.connectCount, n);
+    },
+  );
 
   test('an old app version is refused without reconnect loops', () async {
     await server.restart(
@@ -476,8 +491,10 @@ void main() {
     // Queued states apply in order (each exactly one version on, so the
     // previous view is always available for the presentation).
     final versions = <int>[];
-    final sub = host.container.listen<OnlineRoomState>(onlineRoomProvider,
-        (_, n) {
+    final sub = host.container.listen<OnlineRoomState>(onlineRoomProvider, (
+      _,
+      n,
+    ) {
       final m = n.match;
       if (m != null && (versions.isEmpty || versions.last != m.stateVersion)) {
         versions.add(m.stateVersion);
@@ -491,31 +508,33 @@ void main() {
     expect(host.state.match!.stateVersion, greaterThan(heldVersion));
   });
 
-  test('the host leaves the lobby: everyone hears who the new host is',
-      () async {
-    final host = client('hc-host', name: 'Rahul');
-    final priya = client('hc-priya', name: 'Priya');
-    final amit = client('hc-amit', name: 'Amit');
-    final code = await createRoom(host);
-    expect(await priya.ctrl.joinRoom(code), isNull);
-    expect(await amit.ctrl.joinRoom(code), isNull);
-    await host.until((s) => s.room!.humanCount == 3);
-    expect(host.state.hostChange, isNull);
+  test(
+    'the host leaves the lobby: everyone hears who the new host is',
+    () async {
+      final host = client('hc-host', name: 'Rahul');
+      final priya = client('hc-priya', name: 'Priya');
+      final amit = client('hc-amit', name: 'Amit');
+      final code = await createRoom(host);
+      expect(await priya.ctrl.joinRoom(code), isNull);
+      expect(await amit.ctrl.joinRoom(code), isNull);
+      await host.until((s) => s.room!.humanCount == 3);
+      expect(host.state.hostChange, isNull);
 
-    expect(await host.ctrl.leave(), isNull);
-    final p = await priya.until((s) => s.hostChange != null && s.isHost);
-    expect(p.hostChange!.youAreHost, isTrue);
-    expect(p.hostChange!.previousName, 'Rahul');
-    expect(p.hostChange!.reason, 'left');
-    expect(p.hostChange!.message, 'Rahul left. You are now the host.');
-    final a = await amit.until(
-      (s) => s.hostChange != null && s.room!.hostSeat == p.mySeat,
-    );
-    expect(a.hostChange!.youAreHost, isFalse);
-    expect(a.hostChange!.message, 'Rahul left. Priya is now the host.');
-    amit.ctrl.clearHostChange();
-    expect(amit.state.hostChange, isNull);
-  });
+      expect(await host.ctrl.leave(), isNull);
+      final p = await priya.until((s) => s.hostChange != null && s.isHost);
+      expect(p.hostChange!.youAreHost, isTrue);
+      expect(p.hostChange!.previousName, 'Rahul');
+      expect(p.hostChange!.reason, 'left');
+      expect(p.hostChange!.message, 'Rahul left. You are now the host.');
+      final a = await amit.until(
+        (s) => s.hostChange != null && s.room!.hostSeat == p.mySeat,
+      );
+      expect(a.hostChange!.youAreHost, isFalse);
+      expect(a.hostChange!.message, 'Rahul left. Priya is now the host.');
+      amit.ctrl.clearHostChange();
+      expect(amit.state.hostChange, isNull);
+    },
+  );
 
   test('hand pause: ack counts, and a resume during the pause still shows '
       'the result', () async {
@@ -579,8 +598,7 @@ void main() {
     expect(host.state.handToAck, isNull);
   });
 
-  test('reconnect attempts count up while the server is unreachable',
-      () async {
+  test('reconnect attempts count up while the server is unreachable', () async {
     final host = client('att1');
     await createRoom(host);
     final attempts = <int>[];

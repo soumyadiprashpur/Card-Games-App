@@ -68,7 +68,8 @@ sealed class ClientMsg {
       'setBots' =>
         SetBots(rid: rid, botDifficulty: _difficulty(f, 'botDifficulty')),
       'ready' => Ready(rid: rid, ready: f.boolean('ready')),
-      'start' => Start(rid: rid),
+      'start' => Start(
+          rid: rid, botForAbsent: f.optBool('botForAbsent') ?? false),
       'action' => ActionMsg(
           rid: rid,
           actionId: f.str('actionId', pattern: actionIdPattern),
@@ -196,11 +197,18 @@ class Ready extends ClientMsg {
 }
 
 class Start extends ClientMsg {
-  const Start({super.rid});
+  const Start({super.rid, this.botForAbsent = false});
+
+  /// Start even though some seated humans are offline: a bot plays each
+  /// offline seat (it stays theirs; they take it back when they
+  /// reconnect). Connected humans must still be ready. Optional on the
+  /// wire; older clients never send it.
+  final bool botForAbsent;
   @override
   String get t => 'start';
   @override
-  Map<String, Object?> body() => const {};
+  Map<String, Object?> body() =>
+      botForAbsent ? const {'botForAbsent': true} : const {};
 }
 
 /// A game move. There is deliberately no seat field.

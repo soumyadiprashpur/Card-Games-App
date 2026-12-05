@@ -1,9 +1,22 @@
-# HANDOFF: resume here (updated 2026-12-03)
+# HANDOFF: resume here (updated 2026-12-05)
 
 > **New agent or session: read this whole file, then go to §5 "Resume steps" and continue from
 > the first unchecked step.** Everything you need is here or in the files it links.
 
-## ▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05 morning)
+## ▶▶▶▶▶▶▶▶▶▶▶ NEWEST (2026-12-05, later)
+- **Friends mode is complete for local play.** The last polish round is pushed. Tests: engine 92, server **197**, app **541** (twice), all green.
+  - The host-change notice is a themed banner above the table, so it doesn't cover the hand. In the lobby it's a themed SnackBar.
+  - The lobby status wraps and no longer gets cut off. Offline seats read "Reconnecting"/"Away".
+  - Online now shows the final hand's result ("Hand n · final hand") before the match result. Offline already did.
+  - The host can rematch with an offline friend: `start{botForAbsent:true}` puts a bot in the seat until the friend comes back (server + client + confirm dialog).
+  - Guest wording: "Tap I'm ready when you're set." `tool/onlineqa/s.ps1` cleans up an empty `files/online` folder.
+- **Nothing is running.** Next, all waiting on the user:
+  1. Oracle VM setup (`docs/friends/oracle-setup.md`), then deploy with Caddy + wss and repeat the 4-client tests there.
+  2. The final app ID, then Firebase guest sign-in (it replaces `dev:<uid>`).
+  3. Open design choice: what the app shows when it opens during an online game. Currently Home with "Rejoin room".
+- Optional while waiting: invite App Links (needs a domain), emotes, privacy policy (P1 in `docs/PLAN-friends.md` §6).
+
+## ▶▶▶▶▶▶▶▶▶▶ (older) 2026-12-05 morning
 - **Pushed `baa513d`:** all fixes from the real emulator test, plus protocol additions.
   - Tests: engine 92, server **195**, app **493** (twice), all green.
   - The match result now shows before the lobby; own-turn countdown; relaunch goes to Home + Rejoin; flaky online tests fixed (10 straight passes, 4 under load).

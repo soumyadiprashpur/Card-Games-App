@@ -6,6 +6,7 @@ import 'package:twentynine/src/online/online_room_controller.dart';
 import 'package:twentynine/src/online/protocol.dart';
 import 'package:twentynine/src/online/room_socket.dart';
 import 'package:twentynine/src/ui/countdown.dart';
+import 'package:twentynine/src/ui/theme.dart';
 
 import 'friends_support.dart';
 
@@ -125,6 +126,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 750));
     expect(find.text('Priya left. You are now the host.'), findsOneWidget);
     expect(h.fake.current.hostChange, isNull);
+    // Themed (maroon / gold) and floating, not the light Material default.
+    final bar = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(bar.backgroundColor, Royal.velvetDark);
+    expect(bar.behavior, SnackBarBehavior.floating);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(find.text('Priya left. You are now the host.'), findsNothing);

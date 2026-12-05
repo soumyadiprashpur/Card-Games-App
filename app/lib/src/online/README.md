@@ -84,7 +84,7 @@ friendly text to show inline.
 - `kick(seat)` (host only)
 - `setBots(d)`
 - `setReady(bool)`
-- `start()` (host only)
+- `start({botForAbsent})` (host only). `botForAbsent: true` starts although seated friends are offline: a bot plays each offline seat until its player reconnects (the lobby asks "Ravi is offline. Start with a bot in their seat?"). Connected friends must still be ready.
 - `rematch()`, which sends `ready{true}` after a match
 - `reclaimSeat()`
 - `leave()` always ends out of the room and clears `ActiveRoom`.

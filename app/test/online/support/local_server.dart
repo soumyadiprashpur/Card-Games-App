@@ -128,7 +128,9 @@ class LocalServer {
   Uri get wsUri => Uri.parse('ws://127.0.0.1:${proxy.port}/ws');
   srv.RoomRegistry get registry => app.registry;
 
-  static Future<LocalServer> start({srv.ServerConfig config = fastConfig}) async {
+  static Future<LocalServer> start({
+    srv.ServerConfig config = fastConfig,
+  }) async {
     final store = srv.InMemoryRoomStore();
     final ls = LocalServer._(store, await TcpProxy.start(1));
     await ls._boot(config);
@@ -293,7 +295,9 @@ class TestClient {
     final end = DateTime.now().add(timeout);
     while (!stop(state)) {
       if (DateTime.now().isAfter(end)) {
-        throw TimeoutException('autoplay timed out; v=${state.match?.stateVersion}');
+        throw TimeoutException(
+          'autoplay timed out; v=${state.match?.stateVersion}',
+        );
       }
       final s = state;
       if (s.handToAck != null) ctrl.ackHand();

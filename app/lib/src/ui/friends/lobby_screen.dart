@@ -67,9 +67,12 @@ class SeatInfo {
   String get status {
     if (s.isEmpty) return 'Bot ($bots) if empty';
     if (s.isBot) return 'Bot ($bots)';
+    // Offline: the connection says it all. Ready or not does not matter
+    // then (the host may start with a bot in the seat), so the label stays
+    // short: "Reconnecting", not "Reconnecting · Not re…".
     final parts = <String>[
       if (!s.connected) s.away ? 'Away' : 'Reconnecting',
-      if (isHost) 'Host' else if (s.ready) 'Ready' else 'Not ready',
+      if (isHost) 'Host' else if (s.connected) s.ready ? 'Ready' : 'Not ready',
     ];
     return parts.join(' · ');
   }
@@ -154,7 +157,32 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     if (mounted) context.go('/friends');
   }
 
-  Future<void> _start(RoomSnapshot room) async {
+  Future<void> _start(RoomSnapshot room, List<String> absent) async {
+    if (absent.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          key: const ValueKey('absent-start'),
+          title: Text(absentTitle(absent)),
+          content: Text(
+            absentQuestion(absent, room.seats.where((x) => x.isEmpty).length),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Wait'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Start with a bot'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      await _run(() => _ctrl.start(botForAbsent: true));
+      return;
+    }
     final bots = 4 - room.humanCount;
     if (bots > 0) {
       final label = botLabel(room.botDifficulty).$1;
@@ -494,15 +522,24 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     final postMatch = room.matchNo > 0;
     final closesAt = state.roomClosesAtLocal;
 
-    // Start rule (server): every other human is ready and connected.
+    // Start rule (server): every other connected human is ready. Offline
+    // humans block it unless the host starts with a bot in their seats
+    // (`start{botForAbsent}`; they take the seat back on reconnect).
+    final absent = <String>[
+      for (var i = 0; i < 4; i++)
+        if (i != me && room.seats[i].isHuman && !room.seats[i].connected)
+          room.seats[i].name ?? 'A player',
+    ];
     final waitingFor = <String>[
       for (var i = 0; i < 4; i++)
-        if (i != me && room.seats[i].isHuman && !room.seats[i].ready)
-          '${room.seats[i].name ?? 'a player'} to be ready'
-        else if (i != me && room.seats[i].isHuman && !room.seats[i].connected)
-          '${room.seats[i].name ?? 'a player'} to reconnect',
+        if (i != me &&
+            room.seats[i].isHuman &&
+            room.seats[i].connected &&
+            !room.seats[i].ready)
+          '${room.seats[i].name ?? 'a player'} to be ready',
     ];
     final canStart = host && lobby && waitingFor.isEmpty && !busy;
+    final readyLabel = postMatch ? 'Ready for a rematch' : "I'm ready";
 
     final headline = humans < 4
         ? 'Waiting for players… $humans of 4'
@@ -512,9 +549,13 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         : host
         ? (waitingFor.isNotEmpty
               ? 'Waiting for ${waitingFor.join(', ')}.'
+              : absent.isNotEmpty
+              ? absentNote(absent)
               : humans < 4
               ? 'Empty seats will be bots. Start when you like.'
               : 'Everyone is ready. Start when you like.')
+        : !mine.ready
+        ? "Tap $readyLabel when you're set."
         : (hostName == null
               ? 'Waiting for the host to start.'
               : 'Waiting for $hostName to start.');
@@ -588,7 +629,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
           key: const ValueKey('start-match'),
           icon: const Icon(Icons.play_arrow),
           label: Text(postMatch ? 'Start rematch' : 'Start match'),
-          onPressed: canStart ? () => _start(room) : null,
+          onPressed: canStart ? () => _start(room, absent) : null,
         )
       else
         Semantics(
@@ -598,11 +639,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
             icon: Icon(
               mine.ready ? Icons.check_box : Icons.check_box_outline_blank,
             ),
-            label: Text(
-              mine.ready
-                  ? "Ready (tap if you're not)"
-                  : (postMatch ? 'Ready for a rematch' : "I'm ready"),
-            ),
+            label: Text(mine.ready ? "Ready (tap if you're not)" : readyLabel),
             onPressed: !lobby || busy
                 ? null
                 : () => _run(() => _ctrl.setReady(!mine.ready)),
@@ -650,6 +687,29 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     ];
   }
 }
+
+String _names(List<String> names) => names.length == 1
+    ? names.single
+    : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+
+/// "Ravi is offline" / "Ravi and Hema are offline".
+String absentTitle(List<String> absent) =>
+    '${_names(absent)} ${absent.length == 1 ? 'is' : 'are'} offline';
+
+/// The confirm before starting with bots in offline friends' seats.
+String absentQuestion(List<String> absent, int emptySeats) {
+  final seats = absent.length == 1 ? 'their seat' : 'their seats';
+  final they = absent.length == 1 ? 'They take it' : 'They take them';
+  return [
+    'Start with a bot in $seats? $they back when they reconnect.',
+    if (emptySeats > 0) 'Empty seats will be bots too.',
+  ].join(' ');
+}
+
+/// The host's lobby line while only offline friends hold up the start.
+String absentNote(List<String> absent) =>
+    '${absentTitle(absent)}. You can start with a bot in '
+    '${absent.length == 1 ? 'their seat' : 'their seats'}.';
 
 class _SeatAction {
   const _SeatAction(this.label, this.icon, this.run);
@@ -812,10 +872,12 @@ class LobbySeatPlate extends StatelessWidget {
                       color: team ? Royal.gold : Royal.cream,
                     ),
                   ),
+                  // "Reconnecting · Not ready" wraps rather than being cut.
                   Text(
                     info.status,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: smallSize,
                       color: Royal.textSoft,

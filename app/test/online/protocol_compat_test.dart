@@ -63,6 +63,7 @@ void main() {
       const ReadyMsg(ready: true),
       const ReadyMsg(ready: false),
       const StartMsg(rid: 'c9'),
+      const StartMsg(rid: 'c10', botForAbsent: true),
       ActionMsg(
         rid: 'c10',
         actionId: '5f0c8a2e-3b1d-4c9a-9e1f-0a1b2c3d4e5f',
@@ -392,8 +393,7 @@ void main() {
 
     test('client models expose the newer optional fields', () {
       T parse<T extends ServerMessage>(srv.ServerMsg m) =>
-          ServerMessage.fromJson(wire(m.toJson()) as Map<String, Object?>)
-              as T;
+          ServerMessage.fromJson(wire(m.toJson()) as Map<String, Object?>) as T;
       final room = parse<RoomMsg>(
         samples.whereType<srv.RoomMsg>().firstWhere(
           (m) => m.info.expiresAt != null,
@@ -404,9 +404,7 @@ void main() {
       expect(room.closesAt, 1733300900123);
       expect(room.closesBecause, 'idle');
       final st = parse<StateMsg>(
-        samples.whereType<srv.StateMsg>().firstWhere(
-          (m) => m.handAck != null,
-        ),
+        samples.whereType<srv.StateMsg>().firstWhere((m) => m.handAck != null),
       );
       expect(st.turnLimitMs, 30000);
       expect(st.handAck!.hand, 2);

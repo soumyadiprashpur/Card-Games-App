@@ -99,7 +99,8 @@ class FakeRoomController extends OnlineRoomController {
   Future<String?> setReady(bool ready) =>
       _result('setReady', 'setReady($ready)');
   @override
-  Future<String?> start() => _result('start', 'start');
+  Future<String?> start({bool botForAbsent = false}) =>
+      _result('start', botForAbsent ? 'start(botForAbsent)' : 'start');
   @override
   Future<String?> rematch() => _result('rematch', 'rematch');
 
@@ -178,7 +179,8 @@ RoomSnapshot roomWith({
   int matchNo = 0,
   List<int> teamWins = const [0, 0],
 }) {
-  final s = seats ?? [human(0, 'Rahul'), emptySeat(1), emptySeat(2), emptySeat(3)];
+  final s =
+      seats ?? [human(0, 'Rahul'), emptySeat(1), emptySeat(2), emptySeat(3)];
   return RoomSnapshot(
     roomId: 'r_test',
     code: code,
@@ -216,7 +218,8 @@ class FriendsHarness {
          activeRoom: activeRoom,
        );
 
-  late final FakeRoomController fake = _fake..resumeOnConnect = activeRoom != null;
+  late final FakeRoomController fake = _fake
+    ..resumeOnConnect = activeRoom != null;
   final FakeRoomController _fake;
   final MemoryOnlineStore store;
   final ActiveRoom? activeRoom;

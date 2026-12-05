@@ -52,6 +52,8 @@ class Fields {
 
   bool boolean(String k) => _req<bool>(k);
 
+  bool? optBool(String k) => j[k] == null ? null : boolean(k);
+
   Map<String, Object?> object(String k) {
     final v = j[k];
     if (v is! Map) bad('Field "$k" must be an object.');

@@ -79,7 +79,8 @@ class ActiveRoom {
       roomCode: code,
       seat: seat is int && seat >= 0 && seat < 4 ? seat : null,
       serverUrl: url,
-      joinedAt: (at is String ? DateTime.tryParse(at) : null) ??
+      joinedAt:
+          (at is String ? DateTime.tryParse(at) : null) ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );
   }
@@ -98,10 +99,7 @@ String? validateDisplayName(String raw) {
   return null;
 }
 
-final _namePattern = RegExp(
-  r'^[\p{L}\p{M}\p{Nd}ঀ-৿ ]+$',
-  unicode: true,
-);
+final _namePattern = RegExp(r'^[\p{L}\p{M}\p{Nd}ঀ-৿ ]+$', unicode: true);
 
 /// "Player 1234" from the uid (stable per device).
 String suggestedDisplayName(String uid) {
