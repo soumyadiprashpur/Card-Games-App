@@ -4,9 +4,9 @@ The user asked for Poker alongside 29: the same "Play with bots" (Easy/Hard) and
 
 ## Decisions (defaults; the user can change them)
 - **Variant:** No-Limit Texas Hold'em.
-- **Table size:** 2–6 seats.
-  - **Offline:** you plus 1–5 bots (default 6-max: you + 5 bots).
-  - **Online:** up to 6 humans; the host can fill empty seats with Easy/Hard bots.
+- **Table size** (user decision, 2026-12-05):
+  - **Offline:** always 6 players (you + 5 bots), no choice.
+  - **Online:** the host picks 2–6 players when creating the room and can change it in the lobby. Empty seats can be filled with Easy/Hard bots.
 - **Format: sit-and-go.**
   - Everyone starts with 1,000 chips.
   - Blinds 10/20 and rise every 10 hands (10/20, 15/30, 25/50, 50/100, 75/150, 100/200, 150/300, 200/400, …).
